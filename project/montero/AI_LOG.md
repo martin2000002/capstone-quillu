@@ -75,7 +75,7 @@ Tool for every entry: Claude (Claude Code, model Opus 5.5, `claude-opus-5-5`).
 ### Governance citations
 
 - **What we asked:** Replace the citation TODOs in REPORT section 6 with something checked, or say plainly what could not be checked.
-- **What we got:** The official LOPDP text (RO Quinto Suplemento 459, 26 May 2021) was downloaded and read directly: art. 10 lit. e (pertinence and data minimisation) and art. 43 (breach notification). The Perlroth themes were checked only against published reviews and the publisher blurb, so the report says that, quotes nothing and gives no page numbers.
+- **What we got:** The official LOPDP text (RO Quinto Suplemento 459, 26 May 2021) was downloaded and read directly: LOPDP art. 10 lit. e (pertinence and data minimisation) and LOPDP art. 43 (breach notification). The Perlroth themes were checked only against published reviews and the publisher blurb, so the report says that, quotes nothing and gives no page numbers.
 - **What we did with it:** Kept the LOPDP references after opening the PDF; left Perlroth as review-sourced.
 
 ## Statement on citations
