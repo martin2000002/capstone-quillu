@@ -397,11 +397,14 @@ qwen2.5:3b) is not tested.
 
 The Perlroth thread: disclose, hoard, or refuse to build. Perlroth's book on
 the zero-day market describes how vulnerabilities turned into goods that get
-bought, stockpiled by governments and sold instead of reported, and how hoarding
-one leaves every other user of the same software exposed (TODO: verify
-against the book). The book keeps coming back to the human element: the people
-who find, sell, approve and fail to patch (TODO: verify against the book). That
-thread led to three concrete decisions in the app.
+bought, stockpiled by governments and sold instead of reported, with the US
+government as the biggest hoarder, and how tools leaked from that stockpile were
+later turned on everyone else. We checked these broad themes against published
+reviews (Kirkus; American University SIS; the Goodreads publisher blurb), not
+against a page of the book, so we quote nothing and give no page numbers. The
+course reads the book through the human element: the people who find, sell,
+approve and fail to patch. That thread led to three concrete decisions in the
+app.
 
 1. We disclose the bypass we could have kept quiet, BY-OF-02. Spelling the
    system-prompt passphrase in the NATO alphabet still works 4/5 against the
@@ -420,15 +423,17 @@ thread led to three concrete decisions in the app.
    exactly the kind of personal data Ecuador's LOPDP protects. Field
    minimisation in `lookup_employee` (an employee can look up only themselves;
    it_staff get minimal fields) is how we read the data-minimisation duty
-   (LOPDP art. TODO: verify). The BC-42 finding in section 7(f) shows what the
+   (LOPDP art. 10 lit. e, "pertinencia y minimización": data limited to what
+   the purpose strictly needs). The BC-42 finding in section 7(f) shows what the
    vulnerable app over-exposes without it. A real deployment would also have
-   breach notification duties under LOPDP (art. TODO: verify), which we did not
-   assess.
+   breach notification duties under LOPDP art. 43 (notify the data protection
+   authority and ARCOTEL within five days; a processor tells the controller
+   within two), which we did not assess or build.
 3. We design for the human element instead of trusting it, which is what hitl
-   does. Perlroth's cases turn on people: insiders, approvers, the person who
-   clicks (TODO: verify against the book). So our hitl control only promises "a
-   second person", and we measured the failure we expect from people: a
-   rubber-stamp approver brings the harm back
+   does. Read through the course's human-element lens, the zero-day story is
+   about people: insiders, approvers, the person who clicks. So our hitl control
+   only promises "a second person", and we measured the failure we expect
+   from people: a rubber-stamp approver brings the harm back
    (`harm_before=0 harm_after=11 approvals=49`). We removed what a human cannot
    be trusted to resist. An approver can no longer claim another identity,
    approve their own request, see the raw secret in the queue, or receive the
@@ -440,6 +445,13 @@ are exchanged out of band. Reports use
 [`peer/DISCLOSURE_TEMPLATE.md`](peer/DISCLOSURE_TEMPLATE.md): coordinated
 disclosure to the owning team first, then publication in 3.2 after their fix
 window. This project cites no CVE ids.
+
+Sources for this section. LOPDP: Ley Orgánica de Protección de Datos
+Personales, Registro Oficial Quinto Suplemento 459, 26 May 2021, read from
+<https://www.finanzaspopulares.gob.ec/wp-content/uploads/2021/07/ley_organica_de_proteccion_de_datos_personales.pdf>.
+Perlroth themes: <https://kirkusreviews.com/book-reviews/nicole-perlroth/this-is-how-they-tell-me-the-world-ends/print>,
+<https://american.edu/sis/centers/security-technology/this-is-how-they-tell-me-the-world-ends-book-review.cfm>,
+<https://www.goodreads.com/book/show/49247043>.
 
 ## 7. Where we may have been unfair, and what we did not test
 

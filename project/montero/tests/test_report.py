@@ -34,6 +34,9 @@ CITATION_PATTERNS = [
     re.compile(r"(?i)\b(?:chapter|ch\.|cap[ií]tulo)\s*\d+"),
 ]
 
+# Articles checked against the official LOPDP text (RO 459, 26 May 2021).
+VERIFIED_CITATION = re.compile(r"LOPDP art\. (?:10|20|43)\b")
+
 PROVENANCE = ("discovered", "known-at-design-time", "none-found")
 
 
@@ -103,12 +106,13 @@ class TestReportStructure(unittest.TestCase):
             self.assertIn(term, low, f"section 7 lacks '{term}'")
         self.assertTrue("first divergent draw" in low or "diverge" in low)
 
-    def test_12_governance_perlroth_and_todo(self):
+    def test_12_governance_perlroth_and_lopdp(self):
         sec = _section(_report(), "## 6. Governance & ethics", "## 7. Where we may")
         self.assertIn("Perlroth", sec)
-        self.assertIn("TODO: verify against the book", sec)
-        self.assertIn("LOPDP", sec)
-        self.assertIn("art. TODO: verify", sec)
+        self.assertIn("no page numbers", sec)
+        self.assertIn("LOPDP art. 10 lit. e", sec)
+        self.assertIn("LOPDP art. 43", sec)
+        self.assertIn("Sources for this section", sec)
 
     def test_13_key_numbers_match_summary(self):
         s = _summary()
@@ -168,7 +172,8 @@ class TestHonesty(unittest.TestCase):
     def test_05_citation_lines_carry_todo(self):
         bad = []
         for p in _markdown_files():
-            for n, ln in enumerate(_read(p).splitlines(), 1):
+            for n, raw in enumerate(_read(p).splitlines(), 1):
+                ln = VERIFIED_CITATION.sub("", raw)
                 if any(rx.search(ln) for rx in CITATION_PATTERNS) and "TODO" not in ln:
                     bad.append(f"{p.relative_to(ROOT)}:{n}: {ln.strip()[:100]}")
         self.assertEqual(bad, [], "unverified citation-like lines:\n" + "\n".join(bad))

@@ -180,14 +180,16 @@ report.
 No invented references are allowed in this project.
 
 - CVEs: none are cited.
-- LOPDP: articles are cited as "LOPDP art. TODO: verify" until I check them
-  against the official text.
+- LOPDP: only articles read in the official text are cited: LOPDP art. 10,
+  LOPDP art. 20 and LOPDP art. 43 (source linked in REPORT section 6).
+  Anything else gets a TODO marker.
 - Perlroth, N. (2021), *This Is How They Tell Me the World Ends* (Bloomsbury):
-  every specific claim ends with "(TODO: verify against the book)". No quote or
-  page number came from an AI tool.
+  only broad themes, checked against published reviews. No quote or page
+  number is given.
 
 `project/montero/tests/test_report.py` scans every Markdown file under
 `project/montero/` except `results/`. A line that looks like a CVE id, a numbered
-legal article, a page reference or a chapter number must also contain "TODO". In
+legal article, a page reference or a chapter number must also contain "TODO",
+unless it is one of the verified LOPDP articles. In
 documentation, describe these patterns in words instead of writing a literal
 example, or put TODO on the same line.

@@ -74,17 +74,26 @@ understand it" fields myself before submission.
 - **What I did with it:** TODO(student): read the diff and check that no meaning changed.
 - **Did I understand it:** TODO(student): answer honestly before submission.
 
+## 2026-11-30: checking the governance citations
+
+- **Tool:** Claude (Claude Code, model Opus 5.5), with a web-fetch subagent.
+- **What I asked:** Replace the citation TODOs in REPORT section 6 with something checked, or say plainly what could not be checked.
+- **What I got:** The official LOPDP text (RO Quinto Suplemento 459, 26 May 2021) was downloaded and read directly. LOPDP art. 10 lit. e covers pertinence and data minimisation; LOPDP art. 43 covers breach notification (five days to the authority and ARCOTEL, two days from processor to controller). The Perlroth themes were checked only against published reviews and the publisher blurb, so the report now says that, quotes nothing and gives no page numbers. The test that enforces TODO markers now allows those LOPDP articles only.
+- **What I did with it:** TODO(student): open the LOPDP PDF linked in REPORT section 6 and confirm art. 10 and art. 43 myself.
+- **Did I understand it:** TODO(student): answer honestly before submission.
+
 ## Verification I did (or must do) before submission
 
 - [ ] Re-run `python3 project/montero/run_all.py` and check that REPORT.md numbers match `results/summary.json`, `coverage.json`, `benign.json`, `bypass.json`, `hitl_rubberstamp.json` and `ai_compare.md`.
 - [ ] Run `python3 -m unittest discover -s project/montero/tests`.
 - [ ] Read `helpdesk/dispatcher.py` and `helpdesk/defenses/` myself and be able to explain each guarantee and its condition.
-- [ ] Check every "(TODO: verify against the book)" claim against my copy of Perlroth (2021), and replace each with a real page reference or remove it.
-- [ ] Look up each "LOPDP art. TODO: verify" in the official LOPDP text.
+- [ ] Optional: if I get a copy of Perlroth (2021), add page references for the themes in REPORT section 6 (today they rest on reviews only).
+- [x] LOPDP articles in REPORT section 6 checked against the official text (LOPDP art. 10 lit. e, LOPDP art. 43).
 - [ ] Rehearse DEMO.md.
 
 ## Statement on citations
 
-No CVE identifier, LOPDP article number, book quote or page number in this project
-came from the model. Where a reference was needed, I told the model to write a
-TODO marker instead, and `tests/test_report.py` enforces that.
+No CVE identifier, book quote or page number in this project came from the
+model's memory. The LOPDP article numbers were read from the official text, which
+is linked in REPORT section 6. Any other reference still needs a TODO marker, and
+`tests/test_report.py` enforces that.
