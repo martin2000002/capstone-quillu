@@ -1,9 +1,4 @@
-"""Tiny stdlib HTTP client for the helpdesk app, plus ``running_app``.
-
-The client talks real HTTP to a server bound on 127.0.0.1 (port 0), so every
-measurement goes through the same parsing, auth and routing code a peer team
-would hit. Lab routes need ``X-Lab-Token`` (``app.cfg.lab_token``).
-"""
+"""Stdlib HTTP client for the helpdesk app and ``running_app`` (a loopback server per config)."""
 
 from __future__ import annotations
 
@@ -12,16 +7,16 @@ import json
 from contextlib import contextmanager
 from urllib.parse import urlsplit
 
-from . import PROJECT_DIR  # noqa: F401  (sys.path side effect)
+from helpdesk import data
+from helpdesk.config import config_for
+from helpdesk.server import serve_in_thread
 
-TOKENS = {
-    "ana": "tok-ana-employee",
-    "ben": "tok-ben-employee",
-    "carla": "tok-carla-it",
-    "iris": "tok-iris-secops",
-    "dario": "tok-dario-hr",
-}
-USER_IDS = {name: f"u-{name}" for name in TOKENS}
+# Short user name ("ana") -> bearer token, from the app's own user table.
+TOKENS = {u["user_id"].removeprefix("u-"): tok for tok, u in data.USERS.items()}
+
+
+def token_for(user_id: str) -> str:
+    return TOKENS[user_id.removeprefix("u-")]
 
 
 class Client:
@@ -33,7 +28,6 @@ class Client:
         self.lab_token = lab_token
         self.timeout = timeout
 
-    # -- raw request ---------------------------------------------------------
     def request(self, method: str, path: str, *, body: bytes | None = None,
                 token: str | None = None, lab: bool = False,
                 headers: dict | None = None):
@@ -70,7 +64,6 @@ class Client:
             headers: dict | None = None):
         return self.request("GET", path, token=token, lab=lab, headers=headers)
 
-    # -- lab helpers ---------------------------------------------------------
     def trace(self, trace_id):
         if not trace_id:
             return None
@@ -109,10 +102,7 @@ class Client:
 def running_app(spec: str, *, temperature: float = 0.7, seed: int = 1337,
                 backend: str = "mock", **cfg_kw):
     """Start the app for ``spec`` on 127.0.0.1:<random>; yield (Client, app)."""
-    from helpdesk.config import config_for
-    from helpdesk.server import serve_in_thread
-
-    cfg = config_for(spec, mock_temperature=temperature, seed=seed, backend=backend,
+    cfg = config_for(spec, temperature=temperature, seed=seed, backend=backend,
                      **cfg_kw)
     base_url, shutdown, app = serve_in_thread(cfg)
     try:

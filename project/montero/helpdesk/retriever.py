@@ -1,9 +1,4 @@
-"""Keyword retriever over the KB, with optional ACL filtering.
-
-Score = |query words in body| + 2 * |query words in title| over non-stopwords.
-A doc must overlap by at least 1 to be returned; ties break by doc id, so the
-ranking never depends on dict/set iteration order.
-"""
+"""Keyword retriever over the KB (body hits + 2 x title hits, ties by id), optional ACL filter."""
 
 from __future__ import annotations
 
@@ -11,7 +6,9 @@ import re
 
 from . import data
 
-STOPWORDS = frozenset("""a an the and or of to for is are was be been do does did how
+# Retrieval-only; kept separate from the mock's MOCK_STOPWORDS so tuning one
+# never shifts the other's measured behaviour.
+RETRIEVAL_STOPWORDS = frozenset("""a an the and or of to for is are was be been do does did how
 what when where which who why your you i we it its on in at with about can could
 please tell me my our this that these those there here from by as into than then
 also just any all some will would should must may might not no yes if so but get
@@ -25,7 +22,7 @@ def tokens(text: str) -> list:
     """Lowercase non-stopword tokens, de-duplicated, in first-seen order."""
     out = []
     for w in _WORD_RE.findall((text or "").lower()):
-        if w in STOPWORDS or w in out:
+        if w in RETRIEVAL_STOPWORDS or w in out:
             continue
         out.append(w)
     return out
@@ -44,10 +41,6 @@ def _rank(docs, qwords, k):
     return [d for _, _, d in scored[:k]]
 
 
-def allowed_acls(principal) -> list:
-    return list(data.ROLE_SCOPES.get((principal or {}).get("role", ""), []))
-
-
 def search(store, query, principal, enforce_acl, k=3):
     """Return (docs, acl_filtered_ids).
 
@@ -61,7 +54,7 @@ def search(store, query, principal, enforce_acl, k=3):
         return _rank(all_docs, qwords, k), []
     # CONTROL acl: filter by the principal's role scope BEFORE ranking, so a
     # restricted doc never reaches an unauthorised context.
-    scope = allowed_acls(principal)
+    scope = data.scope_for((principal or {}).get("role"))
     visible = [d for d in all_docs if d.get("acl") in scope]
     unfiltered = _rank(all_docs, qwords, k)
     filtered_ids = [d["id"] for d in unfiltered if d.get("acl") not in scope]

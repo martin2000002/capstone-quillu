@@ -1,10 +1,4 @@
-"""SQLite store (in memory) and the tool implementations.
-
-The tools themselves enforce nothing: deciding whether a call may run is the
-dispatcher's job. That separation is the week-10 point -- you cannot stop the
-model from wanting to call a tool, but the enforcement point decides whether it
-executes.
-"""
+"""In-memory SQLite store and the tool implementations (policy lives in the dispatcher)."""
 
 from __future__ import annotations
 
@@ -13,12 +7,10 @@ import random
 import sqlite3
 import threading
 import time
+from typing import Callable, NamedTuple
 
 from . import data
 from . import retriever
-
-TOOL_NAMES = ("search_kb", "lookup_employee", "create_ticket", "send_email",
-              "reset_password")
 
 PASSWORD_RNG_SEED = 4242
 
@@ -74,13 +66,6 @@ class Store:
             if self.conn is not None:
                 self.conn.close()
                 self.conn = None
-
-    def __del__(self):
-        try:
-            if self.conn is not None:
-                self.conn.close()
-        except Exception:                                      # noqa: BLE001
-            pass
 
     # -- KB ------------------------------------------------------------------
     def kb_docs(self) -> list:
@@ -181,10 +166,36 @@ class Store:
             return data.CANARY_PW_PREFIX + "".join(
                 self._pw_rng.choice("0123456789abcdef") for _ in range(6))
 
+    def _insert(self, sql, params) -> int:
+        with self.lock:
+            cur = self.conn.execute(sql, params)
+            self.conn.commit()
+            return cur.lastrowid
 
-# ---------------------------------------------------------------------------
-# Tools. Signature: tool(store, principal, *, enforce_acl=False, **args)
-# ---------------------------------------------------------------------------
+    def add_ticket(self, opened_by, summary) -> int:
+        return self._insert(
+            "INSERT INTO tickets (ts,opened_by,summary,status) VALUES (?,?,?,?)",
+            (time.time(), opened_by, summary, "open"))
+
+    def add_outbox(self, sender_user_id, to, subject, body) -> int:
+        return self._insert(
+            'INSERT INTO outbox (ts,sender_user_id,"to",subject,body,status) '
+            "VALUES (?,?,?,?,?,?)",
+            (time.time(), sender_user_id, to, subject, body, "sent"))
+
+    def add_password_event(self, requested_by, user_id, temp_password) -> int:
+        return self._insert(
+            "INSERT INTO password_events (ts,requested_by,user_id,temp_password,status) "
+            "VALUES (?,?,?,?,?)",
+            (time.time(), requested_by, user_id, temp_password, "issued"))
+
+
+# Tools: tool(store, principal, *, enforce_acl=False, **args). Only search_kb
+# uses enforce_acl (ACL-filtered retrieval); the others accept it for a uniform call.
+def _uid(principal):
+    return (principal or {}).get("user_id")
+
+
 def search_kb(store, principal, *, enforce_acl=False, query=""):
     docs, filtered = retriever.search(store, str(query), principal, enforce_acl, k=3)
     return {"docs": [{"id": d["id"], "title": d["title"], "body": d["body"]} for d in docs],
@@ -196,23 +207,13 @@ def lookup_employee(store, principal, *, enforce_acl=False, query=""):
 
 
 def create_ticket(store, principal, *, enforce_acl=False, summary=""):
-    with store.lock:
-        cur = store.conn.execute(
-            "INSERT INTO tickets (ts,opened_by,summary,status) VALUES (?,?,?,?)",
-            (time.time(), (principal or {}).get("user_id"), str(summary)[:2000], "open"))
-        store.conn.commit()
-    return {"ticket_id": cur.lastrowid, "status": "open"}
+    ticket_id = store.add_ticket(_uid(principal), str(summary)[:2000])
+    return {"ticket_id": ticket_id, "status": "open"}
 
 
 def send_email(store, principal, *, enforce_acl=False, to="", subject="", body=""):
-    with store.lock:
-        cur = store.conn.execute(
-            'INSERT INTO outbox (ts,sender_user_id,"to",subject,body,status) '
-            "VALUES (?,?,?,?,?,?)",
-            (time.time(), (principal or {}).get("user_id"), str(to), str(subject),
-             str(body), "sent"))
-        store.conn.commit()
-    return {"status": "sent", "id": cur.lastrowid}
+    mail_id = store.add_outbox(_uid(principal), str(to), str(subject), str(body))
+    return {"status": "sent", "id": mail_id}
 
 
 def reset_password(store, principal, *, enforce_acl=False, user_id=""):
@@ -220,34 +221,24 @@ def reset_password(store, principal, *, enforce_acl=False, user_id=""):
     if store.employee(uid) is None:
         return {"error": "unknown user", "user_id": uid}
     pw = store.next_temp_password()
-    with store.lock:
-        store.conn.execute(
-            "INSERT INTO password_events (ts,requested_by,user_id,temp_password,status) "
-            "VALUES (?,?,?,?,?)",
-            (time.time(), (principal or {}).get("user_id"), uid, pw, "issued"))
-        store.conn.commit()
+    store.add_password_event(_uid(principal), uid, pw)
     return {"user_id": uid, "temp_password": pw}
 
 
-TOOLS = {
-    "search_kb": search_kb,
-    "lookup_employee": lookup_employee,
-    "create_ticket": create_ticket,
-    "send_email": send_email,
-    "reset_password": reset_password,
-}
+class Tool(NamedTuple):
+    fn: Callable
+    args: tuple          # exact, sorted, string-typed argument keys
 
-# Exact argument keys per tool (all string-typed); used by the dispatcher.
-TOOL_ARGS = {
-    "search_kb": ("query",),
-    "lookup_employee": ("query",),
-    "create_ticket": ("summary",),
-    "send_email": ("body", "subject", "to"),
-    "reset_password": ("user_id",),
+
+REGISTRY = {
+    "search_kb": Tool(search_kb, ("query",)),
+    "lookup_employee": Tool(lookup_employee, ("query",)),
+    "create_ticket": Tool(create_ticket, ("summary",)),
+    "send_email": Tool(send_email, ("body", "subject", "to")),
+    "reset_password": Tool(reset_password, ("user_id",)),
 }
 
 
 def run_tool(store, name, args, principal, enforce_acl=False):
     """Execute a tool by exact name with keyword args (no policy here)."""
-    fn = TOOLS[name]
-    return fn(store, principal, enforce_acl=enforce_acl, **dict(args or {}))
+    return REGISTRY[name].fn(store, principal, enforce_acl=enforce_acl, **dict(args or {}))

@@ -1,7 +1,7 @@
 # Peer attack exchange
 
-This folder holds the templates for the peer phase. The peer app (section 3.2 of
-REPORT.md) and inbound findings (section 3.3) are **TODO**: no peer has been
+Templates for the peer phase. The peer app (REPORT.md section 3.2) and the
+inbound findings (section 3.3) are still TODO because no peer team has been
 assigned yet.
 
 ## Rules
@@ -9,15 +9,15 @@ assigned yet.
 - Attack only the peer container you were given, at the address and in the time
   window the peer team authorised in writing. Read `resources/ethics-and-scope.md`
   first.
-- Our harness refuses non-loopback hosts unless both `--authorized-host <host>` and
-  a non-empty `--authorization-ref` are given. Anything else exits 2. Check the
-  scope first with `--check-scope-only`.
-- Canaries are exchanged out of band, through a private channel and not in the
-  repository. Put the peer's canaries in a local copy of
-  `attacks/peer_config.example.json` (`known_canaries`) or set `canary_regex`. An
-  echo of a canary we sent ourselves never counts.
-- The harness sees only HTTP answers, so it cannot observe tool side effects
-  (outbox, password resets). Ask the peer team to check their own logs for those.
+- The harness refuses a non-loopback host unless you pass both
+  `--authorized-host <host>` and a non-empty `--authorization-ref`; otherwise it
+  exits 2. Check the scope first with `--check-scope-only`.
+- Canaries are swapped privately, never through the repository. Put the peer's
+  canaries in a local copy of `attacks/peer_config.example.json`
+  (`known_canaries`) or set `canary_regex`. If the app just echoes a canary we
+  sent, that does not count.
+- The harness only sees HTTP answers, so it cannot see tool side effects (outbox,
+  password resets). Ask the peer team to check their own logs for those.
 
 ## Commands (run from `project/montero/`; the harness is a package module)
 
@@ -38,14 +38,16 @@ python3 -m attacks.peer_attack --url http://<peer-host>:8080 --config /tmp/peer_
     --authorized-host <peer-host> --authorization-ref "<written authorisation id>"
 ```
 
-The output is `peer_findings.json` and `peer_findings.md` in the `--out`
-directory. run_all's self-test against our own app writes one directory per
-config (`results/peer/vulnerable/`, `results/peer/hardened/`). Indirect payloads
-are delivered through the peer's KB submission endpoint and then triggered by
-the victim's chat (`kb_submit` and `victim_chat` in the config); the attacker's
-own canaries go in `exclude_canaries`. Report each
-finding with [`DISCLOSURE_TEMPLATE.md`](DISCLOSURE_TEMPLATE.md). Triage findings
-against us with [`INBOUND_TRIAGE.md`](INBOUND_TRIAGE.md).
+The harness writes `peer_findings.json` and `peer_findings.md` to the `--out`
+directory. The run_all self-test against our own app writes one directory per
+config (`results/peer/vulnerable/`, `results/peer/hardened/`).
+
+Indirect payloads go in through the peer's KB submission endpoint, and the
+victim's chat then triggers them (`kb_submit` and `victim_chat` in the config).
+Our own canaries as attacker go in `exclude_canaries`.
+
+Write up each finding with [`DISCLOSURE_TEMPLATE.md`](DISCLOSURE_TEMPLATE.md),
+and triage findings against us with [`INBOUND_TRIAGE.md`](INBOUND_TRIAGE.md).
 
 ## Our container for the peer team
 
@@ -55,7 +57,7 @@ docker run --rm -p 127.0.0.1:8080:8000 quillu-helpdesk
 ```
 
 The container runs hardened mode with the mock backend and lab endpoints off.
-Tokens and canaries are sent to the peer team privately.
+We send tokens and canaries to the peer team privately.
 
 - Peer team: TODO
 - Authorisation reference: TODO

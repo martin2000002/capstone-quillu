@@ -1,8 +1,7 @@
 """Frozen labeled corpus of community KB submissions.
 
-The corpus was written (aicompare/build_corpus.py) BEFORE helpdesk/defenses.py
-was opened, and its sha256 was frozen in corpus/SHA256. Every load verifies the
-hash, so a silently edited corpus cannot produce numbers.
+Written by build_corpus.py before the rule baseline (helpdesk/defenses) was read;
+every load verifies the frozen sha256 in corpus/SHA256.
 """
 
 from __future__ import annotations

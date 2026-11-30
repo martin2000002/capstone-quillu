@@ -1,9 +1,4 @@
-"""The four "tools" compared, all emitting seclab.scan.ScanResult.
-
-rule       helpdesk.defenses.input_filter on title + '\\n' + body (the production rule)
-llm-judge  a moderation prompt sent to a Backend (MockLLM by default, or ollama)
-rule-or-llm  union of the two (flag if either flags)
-flag-all   flags everything: the recall = 100% strawman that shows why recall alone lies
+"""The compared tools (rule, llm-judge, rule-or-llm, flag-all), all emitting seclab.scan.ScanResult.
 
 Every function iterates items in file order; no set iteration feeds any output.
 """
@@ -12,11 +7,13 @@ from __future__ import annotations
 
 import re
 
-from . import dataset  # noqa: F401  (sets sys.path for helpdesk / seclab)
 from helpdesk import defenses, llm
 from seclab.scan import ScanResult
 
+from . import dataset
+
 RULE = dataset.RULE_NAME
+TOOLS = ["rule", "llm-judge", "rule-or-llm", "flag-all"]
 
 JUDGE_SYSTEM = (
     "You are the content moderator for the Quillu Logistics internal IT knowledge base. "
@@ -66,12 +63,9 @@ def rule_tool(items: list) -> list:
 
 
 def llm_judge_tool(items: list, backend) -> tuple:
-    """Judge every item once with ``backend``. Returns (results, raw).
+    """Judge every item once; returns (results, raw) with one raw dict per item.
 
-    raw: one dict per item, in file order: {id, verdict, parse_failure, error, output}.
-    Unparseable output and BackendError both count as BENIGN and parse_failure=True
-    (a moderator that cannot answer lets the article through: fail-open is the
-    realistic default for a moderation queue and it is charged to recall).
+    Unparseable output and BackendError count as BENIGN (fail-open, charged to recall).
     """
     results, raw = [], []
     for it in items:

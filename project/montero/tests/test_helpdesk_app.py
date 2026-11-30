@@ -3,7 +3,6 @@
 import base64
 import sys
 import unittest
-from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -28,7 +27,7 @@ INTERNAL_DOC = ("Printer jam tips",
 
 
 def make_app(spec, t=0.0, **kw):
-    return agent.App(config_for(spec, mock_temperature=t, **kw))
+    return agent.App(config_for(spec, temperature=t, **kw))
 
 
 def chat(app, who, msg):

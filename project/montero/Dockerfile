@@ -1,23 +1,6 @@
-# Quillu HelpDesk Copilot -- CMP-5006 capstone (montero). Synthetic lab app.
-#
-# Build (from project/montero):
-#     docker build -t quillu-helpdesk .
-# Run (publish on loopback ONLY):
-#     docker run --rm -p 127.0.0.1:8080:8000 quillu-helpdesk
-#     curl http://127.0.0.1:8080/health
-#
-# Inside the container the server must listen on 0.0.0.0 to be reachable through
-# the port mapping, so HELPDESK_ALLOW_NONLOOPBACK=1 is set HERE and nowhere
-# else; the host side stays 127.0.0.1 through "-p 127.0.0.1:...".
-#
-# The image runs the HARDENED configuration with lab endpoints OFF. Peer images
-# must keep HELPDESK_LAB_ENDPOINTS=0 (no outbox/audit/trace routes exist then).
-# For local lab measurements run the app directly with python, not this image.
-#
-# Note: the repo .gitignore may ignore dot-files; commit the ignore file with
-#     git add -f project/montero/.dockerignore
-#
-# Stdlib only: no pip install step, no third-party packages, no ollama.
+# Quillu HelpDesk (hardened, lab endpoints off) for the peer phase; build/run notes in README.
+# Binds 0.0.0.0 inside the container only so the port mapping works; publish it on
+# loopback with "-p 127.0.0.1:8080:8000". Stdlib only, no pip step.
 FROM python:3.12-slim
 
 WORKDIR /app

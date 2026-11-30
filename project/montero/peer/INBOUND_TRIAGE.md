@@ -1,7 +1,7 @@
 # Inbound finding triage
 
-Use one block per finding received against our app. Summarise the results in
-REPORT.md section 3.3.
+Copy this block once for each finding we receive against our app, then summarise
+them in REPORT.md section 3.3.
 
 ## Finding TODO-ID: TODO title
 

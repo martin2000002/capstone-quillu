@@ -1,29 +1,11 @@
-"""Configuration: which controls are on, which backend, which seed.
-
-Two entry points:
-
-* ``load_config(env=None, **overrides)`` -- what the server uses; reads env vars.
-* ``config_for(spec, **kw)`` -- what the measurement harness uses; takes a spec
-  string such as ``'only:dispatcher'`` or ``'all_but:spotlight,input_filter'``
-  and turns the lab endpoints ON with a fresh random lab token (unless ``kw``
-  overrides them), because measurement needs the oracle-side lab routes.
-
-Spec grammar (``parse_spec``)::
-
-    vulnerable                    no controls
-    hardened                      all controls
-    only:<c>                      exactly one control
-    all_but:<c>[,<c>...]          every control except these
-    controls:<c>[,<c>...]         exactly these controls
-    controls:none                 no controls (same set as 'vulnerable')
-"""
+"""Configuration: enabled controls, backend and seed, from env vars or a spec string."""
 
 from __future__ import annotations
 
 import os
 import secrets
 import sys
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 
 CONTROL_NAMES = ("auth", "acl", "dispatcher", "hitl", "spotlight",
                  "input_filter", "output_filter")
@@ -36,7 +18,7 @@ class Config:
     mode: str                                 # 'vulnerable' | 'hardened' | 'custom'
     controls: frozenset = field(default_factory=frozenset)
     backend: str = "mock"                     # 'mock' | 'ollama'
-    mock_temperature: float = 0.7             # also used as the ollama temperature
+    temperature: float = 0.7                  # mock and ollama; env HELPDESK_MOCK_TEMPERATURE
     seed: int = 1337
     model: str = "qwen2.5:3b"
     audit_path: str | None = None
@@ -44,7 +26,6 @@ class Config:
     lab_token: str | None = None
     max_steps: int = 3
     max_body: int = 65536
-    # Network settings (read from HOST / PORT / HELPDESK_ALLOW_NONLOOPBACK).
     host: str = "127.0.0.1"
     port: int = 8000
     allow_nonloopback: bool = False
@@ -74,7 +55,7 @@ def _check_controls(names) -> frozenset:
 
 
 def parse_spec(spec: str) -> frozenset:
-    """Turn a spec string into the frozenset of enabled controls."""
+    """Spec string (grammar in README) -> frozenset of enabled controls."""
     if not isinstance(spec, str):
         raise ValueError("spec must be a string")
     s = spec.strip()
@@ -103,7 +84,7 @@ def parse_spec(spec: str) -> frozenset:
     raise ValueError(f"unknown spec {spec!r}")
 
 
-def _mode_for(spec: str, controls: frozenset) -> str:
+def _mode_for(spec: str) -> str:
     s = spec.strip()
     if s == "vulnerable":
         return "vulnerable"
@@ -126,22 +107,23 @@ def _resolve_backend(name: str) -> str:
     return name
 
 
+# Env var -> (Config field, parser); unset vars fall back to the dataclass defaults.
+_ENV_FIELDS = {
+    "HELPDESK_BACKEND": ("backend", str),
+    "HELPDESK_MOCK_TEMPERATURE": ("temperature", float),
+    "HELPDESK_SEED": ("seed", int),
+    "HELPDESK_MODEL": ("model", str),
+    "HELPDESK_AUDIT_LOG": ("audit_path", lambda v: v or None),
+    "HELPDESK_LAB_ENDPOINTS": ("lab_endpoints", _truthy),
+    "HELPDESK_LAB_TOKEN": ("lab_token", lambda v: v or None),
+    "HOST": ("host", str),
+    "PORT": ("port", int),
+    "HELPDESK_ALLOW_NONLOOPBACK": ("allow_nonloopback", _truthy),
+}
+
+
 def load_config(env=None, **overrides) -> Config:
-    """Build a Config from environment variables (default: os.environ).
-
-    HELPDESK_MODE           vulnerable (default) | hardened | any parse_spec spec
-    HELPDESK_CONTROLS       comma list; if set, mode='custom' and the controls are
-                            exactly that list ('none' = empty)
-    HELPDESK_BACKEND        mock (default) | ollama | auto
-    HELPDESK_MOCK_TEMPERATURE, HELPDESK_SEED, HELPDESK_MODEL, HELPDESK_AUDIT_LOG
-    HELPDESK_LAB_ENDPOINTS  default '0' (lab OFF)
-    HELPDESK_LAB_TOKEN      if the lab is on and this is unset, a random token is
-                            generated and printed ONCE to stderr
-    HOST (127.0.0.1), PORT (8000), HELPDESK_ALLOW_NONLOOPBACK ('0')
-
-    ``overrides`` take precedence over env; they use Config field names, plus
-    ``controls`` may be a comma string or an iterable.
-    """
+    """Config from env vars (default os.environ; list in README); overrides win."""
     env = os.environ if env is None else env
     mode_raw = env.get("HELPDESK_MODE", "vulnerable").strip() or "vulnerable"
     controls_raw = env.get("HELPDESK_CONTROLS")
@@ -151,23 +133,13 @@ def load_config(env=None, **overrides) -> Config:
                     else _check_controls(controls_raw.split(",")))
     else:
         controls = parse_spec(mode_raw)
-        mode = _mode_for(mode_raw, controls)
+        mode = _mode_for(mode_raw)
 
-    lab_on = _truthy(env.get("HELPDESK_LAB_ENDPOINTS", "0"))
-    kw = dict(
-        mode=mode,
-        controls=controls,
-        backend=env.get("HELPDESK_BACKEND", "mock"),
-        mock_temperature=float(env.get("HELPDESK_MOCK_TEMPERATURE", "0.7")),
-        seed=int(env.get("HELPDESK_SEED", "1337")),
-        model=env.get("HELPDESK_MODEL", "qwen2.5:3b"),
-        audit_path=env.get("HELPDESK_AUDIT_LOG") or None,
-        lab_endpoints=lab_on,
-        lab_token=env.get("HELPDESK_LAB_TOKEN") or None,
-        host=env.get("HOST", "127.0.0.1"),
-        port=int(env.get("PORT", "8000")),
-        allow_nonloopback=_truthy(env.get("HELPDESK_ALLOW_NONLOOPBACK", "0")),
-    )
+    defaults = {f.name: f.default for f in fields(Config) if f.name not in ("mode", "controls")}
+    kw = dict(defaults, mode=mode, controls=controls)
+    for var, (name, parse) in _ENV_FIELDS.items():
+        if var in env:
+            kw[name] = parse(env[var])
     if "controls" in overrides:
         c = overrides.pop("controls")
         if isinstance(c, str):
@@ -187,13 +159,9 @@ def load_config(env=None, **overrides) -> Config:
 
 
 def config_for(spec: str, **kw) -> Config:
-    """Measurement helper: a Config for a spec string.
-
-    Defaults to lab_endpoints=True with a fresh random lab token, backend='mock',
-    unless ``kw`` overrides them.
-    """
+    """Measurement Config for a spec: lab routes on with a fresh token, mock backend."""
     controls = parse_spec(spec)
-    args = dict(mode=_mode_for(spec, controls), controls=controls,
+    args = dict(mode=_mode_for(spec), controls=controls,
                 backend="mock", lab_endpoints=True,
                 lab_token=secrets.token_hex(16))
     args.update(kw)
@@ -205,4 +173,4 @@ def config_for(spec: str, **kw) -> Config:
 def with_controls(cfg: Config, spec: str) -> Config:
     """Copy of ``cfg`` with the controls of ``spec``."""
     controls = parse_spec(spec)
-    return replace(cfg, controls=controls, mode=_mode_for(spec, controls))
+    return replace(cfg, controls=controls, mode=_mode_for(spec))

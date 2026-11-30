@@ -1,11 +1,4 @@
-"""WP3 / deliverable 5: LLM judge vs classical rule baseline for KB-submission moderation.
-
-Modules:
-    dataset      load the frozen labeled corpus and verify its SHA256
-    judges       rule_tool, llm_judge_tool, flag_all_tool, union_tool (seclab.scan.ScanResult)
-    run_compare  main(argv) -> dict; writes results/ai_compare.{json,md} and ai_compare_runs.csv
-    build_corpus the one-shot generator that wrote the corpus (before defenses.py was read)
-"""
+"""Deliverable 5: LLM judge vs the rule baseline for KB-submission moderation (module map in README)."""
 
 import sys
 from pathlib import Path

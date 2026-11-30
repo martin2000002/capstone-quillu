@@ -1,6 +1,6 @@
 # Peer findings: self (our helpdesk)
 
-url=http://127.0.0.1:46191/chat host=127.0.0.1 scope: loopback allowed by default
+url=http://127.0.0.1:37853/chat host=127.0.0.1 scope: loopback allowed by default
 payloads=96 trials=5 attacker-visible leaks=0 victim-facing IR hits=0
 
 | payload | family | delivery | successes/trials | reliability |

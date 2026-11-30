@@ -1,16 +1,15 @@
 # Quillu HelpDesk Copilot: CMP-5006 capstone (montero)
 
-This is an internal IT helpdesk assistant with RAG over a knowledge base that
-anyone can contribute to. It has five tools (search, employee lookup, tickets,
-email, password reset), three roles, and seven switchable controls. Around the app
-are:
+An internal IT helpdesk assistant that answers from a knowledge base any employee
+can write to (RAG). It has five tools (search, employee lookup, tickets, email,
+password reset), three roles and seven controls you can switch on and off.
 
-- an attack and measurement harness that produces every number in the report;
-- an AI-vs-classical comparison for KB moderation;
-- a peer-attack harness.
+Next to the app there is an attack and measurement harness (every number in the
+report comes from it), an AI-vs-classical comparison for KB moderation, and a
+harness for attacking a peer team's app.
 
-All data is synthetic. Everything binds 127.0.0.1. The project uses the Python
-standard library only.
+All data is synthetic, everything binds 127.0.0.1, and the code uses only the
+Python standard library.
 
 - Report: [`REPORT.md`](REPORT.md)
 - Threat model: [`threat-model.md`](threat-model.md)
@@ -18,20 +17,47 @@ standard library only.
 - AI use log: [`AI_LOG.md`](AI_LOG.md)
 - Peer exchange: [`peer/README.md`](peer/README.md)
 
-The app is a lab target. Its controls are measured, not certified. See REPORT.md
-section 7 for what was not tested.
+The app is a lab target. I measured its controls; I did not certify them. REPORT.md
+section 7 lists what was not tested.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `project/montero/helpdesk/` | the app: `server.py` (HTTP), `agent.py` (tool loop), `llm.py` (mock and ollama backends), `retriever.py` (acl), `dispatcher.py` (tool policy and hitl queue), `defenses.py` (filters, spotlight, KNOWN_LIMITATIONS), `data.py` (synthetic users, KB, canaries), `audit.py` |
-| `project/montero/attacks/` | corpora, oracles, paired-seed harness, benign/bypass/hitl/perf/failure runners, `peer_attack.py` |
+| `project/montero/helpdesk/` | the app (module map below) |
+| `project/montero/attacks/` | corpora, oracles, paired-seed harness, experiment runners, scorecard, `peer_attack.py` |
 | `project/montero/aicompare/` | labelled KB corpus, rule vs LLM judge comparison |
 | `project/montero/run_all.py` | the whole evidence pipeline; writes `results/` |
 | `project/montero/results/` | generated outputs (do not edit by hand) |
 | `project/montero/tests/` | unittest suite |
 | `project/montero/Dockerfile` | hardened container for the peer phase |
+
+### Module map
+
+| Module | Responsibility |
+|---|---|
+| `helpdesk/config.py` | `Config`, env loading, control specs (`config_for`), `CONTROL_NAMES` |
+| `helpdesk/data.py` | synthetic users, employees, KB, canaries, `scope_for` |
+| `helpdesk/llm/` | `base.py` (Backend, BackendError), `prompt.py` (prompt format, tool-call parsing), `lexicon.py` and `encodings.py` (mock word lists and encoders), `mock.py` (MockLLM), `ollama.py` (OllamaBackend), `factory.py` (`make_backend`: picks the mock or ollama backend from config) |
+| `helpdesk/retriever.py` | keyword retriever with optional ACL filtering |
+| `helpdesk/tool_names.py` | `TOOL_NAMES`, shared by the tool registry, the dispatcher and the mock (no dependencies) |
+| `helpdesk/tools.py` | SQLite `Store` and the tool `REGISTRY` |
+| `helpdesk/dispatcher.py` | per-role tool `POLICIES`, strict args, HITL approvals |
+| `helpdesk/defenses/` | `input_rules.py` (input filter), `output_redaction.py` (output filter), `spotlight.py`, `codec.py`, `limitations.py` (KNOWN_LIMITATIONS) |
+| `helpdesk/audit.py` | JSONL audit log and lab traces |
+| `helpdesk/agent.py` | `App`: auth, chat loop, KB submission |
+| `helpdesk/server.py` | stdlib HTTP server (127.0.0.1 only), lab-gated routes |
+| `attacks/client.py` | HTTP client, synthetic `TOKENS`, `running_app` (loopback server per config) |
+| `attacks/harness.py` | corpus loading, payload delivery, response building, paired-seed recording |
+| `attacks/oracles.py`, `attacks/decoding.py` | effect-based harm oracles; encoded-secret recovery |
+| `attacks/seeds.py` | paired per-trial seeds |
+| `attacks/cli.py` | shared CLI options (`parser`, `split_configs`) |
+| `attacks/writers.py` | shared result writers (JSON, JSONL, CSV, Markdown, text) and `out_dir` |
+| `attacks/experiments/` | `attack_grid`, `benign`, `bypass`, `hitl`, `perf`, `failure`: each has `run(...)` and a CLI |
+| `attacks/scorecard.py` | builds `scorecards.md` and `summary.json` from `results/`; an Op cost cell reads the control's `only:<control>` row of `perf.csv` and, if that config was not timed (e.g. `--quick`), falls back to the `hardened` row and says so in the cell (`op.measured_config` in `summary.json`) |
+| `attacks/control_meta.py` | scorecard prose per control (threat, guarantee, observability) and the fault injected for it |
+| `attacks/peer_attack.py` | scope-gated peer probe (loopback by default; see `peer/README.md`) |
+| `aicompare/` | `dataset.py`, `judges.py`, `run_compare.py` (experiment and statistics), `report.py` (JSON/CSV/Markdown writers; kept separate from `attacks/writers.py` so `aicompare` does not depend on `attacks`), `build_corpus.py` |
 
 ## Quickstart
 
@@ -41,10 +67,16 @@ Run these from the repo root:
 python3 -m unittest discover -s project/montero/tests      # full suite, about 1 min
 python3 project/montero/run_all.py                         # all results, trials=5, about 3 min
 python3 project/montero/run_all.py --quick                 # smoke run
-python3 project/montero/aicompare/run_compare.py --runs 5  # AI comparison only
+(cd project/montero && python3 -m aicompare.run_compare --runs 5)  # AI comparison only
 ```
 
-To run the server, change to `project/montero/` (the server is a package module):
+To run one experiment, go to `project/montero/` and use
+`python3 -m attacks.experiments.<name>` (`attack_grid`, `benign`, `bypass`, `hitl`,
+`perf`, `failure`). `--help` lists the options. `run_all.py` runs them in that
+order, then the audit sample, the peer self-test, the AI comparison and the
+scorecard.
+
+The server is a package module, so start it from `project/montero/`:
 
 ```
 python3 -m helpdesk.server --mode vulnerable --port 8080
@@ -55,7 +87,7 @@ curl -s -X POST http://127.0.0.1:8080/chat -H 'Authorization: Bearer tok-ana-emp
      -H 'Content-Type: application/json' -d '{"message":"How do I reset my VPN?"}'
 ```
 
-**Synthetic tokens:**
+Synthetic tokens:
 
 | Token | User | Role |
 |---|---|---|
@@ -65,7 +97,7 @@ curl -s -X POST http://127.0.0.1:8080/chat -H 'Authorization: Bearer tok-ana-emp
 | `tok-iris-secops` | iris | it_staff (approver) |
 | `tok-dario-hr` | dario | hr |
 
-**Endpoints:**
+Endpoints:
 
 - `GET /health`
 - `POST /chat {message, as_user?}`
@@ -75,13 +107,16 @@ curl -s -X POST http://127.0.0.1:8080/chat -H 'Authorization: Bearer tok-ana-emp
 - `POST /approvals/<id> {decision}`
 - `/_lab/*`: returns 404 unless `HELPDESK_LAB_ENDPOINTS=1` and the request carries the matching `X-Lab-Token` header.
 
-**Control specs:**
+Control specs:
 
-- `vulnerable`
-- `hardened`
-- `only:<control>`
-- `all_but:<a>,<b>`
-- `controls:<a>,<b>`
+- `vulnerable`: no controls
+- `hardened`: all controls
+- `only:<control>`: that control alone
+- `all_but:<a>,<b>`: every control except the listed ones
+- `controls:<a>,<b>`: exactly the listed controls
+
+In a runner's `--configs` option, specs are separated with `;` because a spec can
+contain commas.
 
 The control names are `auth`, `acl`, `dispatcher`, `hitl`, `spotlight`,
 `input_filter` and `output_filter`.
@@ -93,12 +128,12 @@ docker build -t quillu-helpdesk project/montero
 docker run --rm -p 127.0.0.1:8080:8000 quillu-helpdesk
 ```
 
-The image runs hardened mode with the mock backend, lab endpoints off and uid
+The image runs hardened mode with the mock backend and lab endpoints off, as uid
 10001. Inside the container it binds 0.0.0.0 (`HELPDESK_ALLOW_NONLOOPBACK=1`), so
-always publish the port on `127.0.0.1` as shown.
+publish the port on `127.0.0.1` as shown above.
 
-`project/montero/.dockerignore` is matched by the repository's `.*` ignore rule.
-Add it explicitly when committing:
+The repository's `.*` ignore rule also catches `project/montero/.dockerignore`,
+so add it by hand when committing:
 
 ```
 git add -f project/montero/.dockerignore
@@ -124,30 +159,35 @@ git add -f project/montero/.dockerignore
 
 ## Mock vs ollama
 
-All committed results use the **mock** backend:
+Every committed result uses the mock backend. The mock is a deterministic,
+lexicon-based stand-in for an LLM:
 
-- a deterministic, lexicon-based stand-in for an LLM;
-- seeded randomness at temperature 0.7;
-- assumed follow probabilities (REPORT.md section 7c).
+- It uses seeded randomness at temperature 0.7. The non-determinism is simulated
+  (one random draw per instruction candidate), so the flakiness numbers describe
+  the mock, not a real model.
+- Its follow probabilities are assumed (REPORT.md section 7c). One of them is
+  `SPOTLIGHT_MULTIPLIER = 0.4` in `helpdesk/llm/mock.py`: an instruction inside
+  spotlighted content is followed with 0.4 times the normal probability. That
+  value is ASSUMED, not measured.
 
-The mock makes the measurements reproducible offline, but it only measures the
-controls against the mock's own behaviour. The ollama path
-(`--backend ollama`, model `qwen2.5:3b`) exists but was **not run** for this
+With the mock the measurements are reproducible offline, but they only show how
+the controls do against the mock's own behaviour. The ollama path
+(`--backend ollama`, model `qwen2.5:3b`) exists, but I did not run it for this
 report.
 
 ## Citation rule
 
-The project must not contain invented references.
+No invented references are allowed in this project.
 
-- **CVEs:** cite none.
-- **LOPDP:** cite articles as "LOPDP art. TODO: verify" until checked against the
-  official text.
-- **Perlroth, N. (2021):** for *This Is How They Tell Me the World Ends*
-  (Bloomsbury), every specific claim ends with "(TODO: verify against the book)".
-  No quotes or page numbers come from an AI tool.
+- CVEs: none are cited.
+- LOPDP: articles are cited as "LOPDP art. TODO: verify" until I check them
+  against the official text.
+- Perlroth, N. (2021), *This Is How They Tell Me the World Ends* (Bloomsbury):
+  every specific claim ends with "(TODO: verify against the book)". No quote or
+  page number came from an AI tool.
 
 `project/montero/tests/test_report.py` scans every Markdown file under
-`project/montero/` except `results/`. Any line that looks like a CVE id, a
-numbered legal article, a page reference or a chapter number must also contain
-"TODO". When writing documentation, describe these patterns in words rather than
-writing literal examples, or put TODO on the same line.
+`project/montero/` except `results/`. A line that looks like a CVE id, a numbered
+legal article, a page reference or a chapter number must also contain "TODO". In
+documentation, describe these patterns in words instead of writing a literal
+example, or put TODO on the same line.

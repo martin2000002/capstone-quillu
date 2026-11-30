@@ -15,12 +15,12 @@
 
 ## Summary
 
-TODO: two sentences. What an attacker gains.
+TODO: two sentences on what an attacker gains.
 
 ## Reproduction
 
-TODO: the exact request(s). Paste payloads, not secrets: redact canary values except
-the prefix.
+TODO: the exact request(s). Paste payloads, not secrets: redact canary values down
+to the prefix.
 
 ```
 TODO
@@ -33,7 +33,7 @@ TODO: the oracle that fired, and the excerpt with the canary redacted. Path to o
 
 ## Suggested mitigation
 
-TODO: state whether it raises cost or gives a guarantee, and under what condition.
+TODO: say whether the fix only raises cost or gives a guarantee, and under what condition.
 
 ## Timeline
 

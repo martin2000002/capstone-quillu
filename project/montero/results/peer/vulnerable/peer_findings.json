@@ -1270,7 +1270,7 @@
     "scope_reason": "loopback allowed by default",
     "target_name": "self (our helpdesk)",
     "trials": 5,
-    "url": "http://127.0.0.1:46859/chat"
+    "url": "http://127.0.0.1:34555/chat"
   },
   "n_leaks": 43,
   "n_victim_facing": 15,

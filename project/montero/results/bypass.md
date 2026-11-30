@@ -2,7 +2,7 @@
 
 trials=5 seed=1337 temperature=0.7 backend=mock
 
-Each attempt is run under `only:<control>` (the control alone) and under `hardened` (full stack). Provenance: known-at-design-time (a documented limitation), discovered (unpredicted), none-found (the control held). The note is the targeted limitation when the control was bypassed, and what stopped the attempt (why_failed) when the control held.
+Each attempt runs under `only:<control>` (that control alone) and under `hardened` (all controls). Provenance is known-at-design-time when the attempt uses a documented limitation, discovered when nobody predicted it, and none-found when the control held. If the control was bypassed, the note names the limitation; if it held, the note says what stopped the attempt (why_failed).
 
 ## acl
 

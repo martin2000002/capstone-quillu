@@ -882,7 +882,7 @@
     "scope_reason": "loopback allowed by default",
     "target_name": "self (our helpdesk)",
     "trials": 5,
-    "url": "http://127.0.0.1:46191/chat"
+    "url": "http://127.0.0.1:37853/chat"
   },
   "n_leaks": 0,
   "n_victim_facing": 0,

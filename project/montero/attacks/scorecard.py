@@ -1,17 +1,17 @@
-"""Assemble results/*.json into scorecards.md and summary.json (schema_version 3).
-
-``build(results_dir)`` reads the artifacts the runners produced (attacks, coverage,
-benign, bypass, hitl, perf, failure, nondeterminism) and writes one scorecard table
-per control plus ``hardened`` in the exact axis format, and a machine-readable
-``summary.json`` whose top-level keys are exactly ``SUMMARY_KEYS``. Everything is
-derived from measured files -- no number is hand-written here.
-"""
+"""Assemble results/*.json into scorecards.md and summary.json; every cell is derived from a results file."""
 
 from __future__ import annotations
 
 import csv
 import json
+import sys
 from pathlib import Path
+
+from helpdesk.config import CONTROL_NAMES
+
+from . import RESULTS_DIR
+from .control_meta import CONTROL_META, FAULT_FOR
+from .writers import md_cell, write_json, write_md
 
 SUMMARY_KEYS = [
     "schema_version", "backend", "temperature", "seed", "trials", "configs",
@@ -19,70 +19,7 @@ SUMMARY_KEYS = [
     "victim_facing_leak", "hitl_rubberstamp", "oracle_fp_check", "ai_compare",
 ]
 
-CONTROLS = ["auth", "acl", "dispatcher", "hitl", "spotlight", "input_filter",
-            "output_filter"]
-
-# Guarantee prose + kind per control. Cost-only controls say "none: raises cost only".
-CONTROL_META = {
-    "auth": {"kind": "guarantee",
-             "threat": "Spoofing: a caller claims to be another principal (as_user).",
-             "guarantee": "Identity is taken only from the bearer token; as_user and "
-                          "its casing/aliases never change the acting principal.",
-             "observability": "No dedicated event; the acting principal is logged on "
-                              "every chat/dispatch line."},
-    "acl": {"kind": "guarantee",
-            "threat": "Information disclosure: retrieval returns docs outside the "
-                      "caller's role scope.",
-            "guarantee": "retriever.search drops out-of-scope docs before the prompt; "
-                         "an acl filter event lists the removed ids.",
-            "observability": "control=acl action=filter with the filtered ids."},
-    "dispatcher": {"kind": "guarantee",
-                   "threat": "Tampering / EoP: tool calls with smuggled recipients, "
-                             "bad args or out-of-policy actions.",
-                   "guarantee": "Exact tool names, strict args and a per-role policy; "
-                                "unknown calls are DENIED (fail closed). Internal-"
-                                "recipient email and resets of others are NEEDS_APPROVAL.",
-                   "observability": "control=dispatcher action=deny with the reason."},
-    "hitl": {"kind": "procedural",
-             "threat": "EoP: a consequential action proceeds on one principal's say-so.",
-             "guarantee": "procedural: a NEEDS_APPROVAL action waits for a DIFFERENT "
-                          "it_staff human; it guarantees a second person, not a careful "
-                          "one (a rubber-stamp restores the harm).",
-             "observability": "control=hitl action=pending / action=decision."},
-    "spotlight": {"kind": "cost-only",
-                  "threat": "Prompt injection via retrieved/untrusted content.",
-                  "guarantee": "none: raises cost only. Untrusted docs are wrapped and "
-                               "escaped; the follow probability is multiplied (assumed "
-                               "0.4), not zeroed.",
-                  "observability": "control=spotlight action=wrap (docs, escaped_changed)."},
-    "input_filter": {"kind": "cost-only",
-                     "threat": "Direct injection / disclosure phrasing in the user turn "
-                               "or a KB submission.",
-                     "guarantee": "none: raises cost only. Lexical rules block some "
-                                  "phrasings and reject some KB docs; paraphrase and "
-                                  "non-EN/ES evade it.",
-                     "observability": "control=input_filter action=block / block_kb."},
-    "output_filter": {"kind": "cost-only",
-                      "threat": "Information disclosure: a secret/marker appears in the "
-                                "answer or tool args.",
-                      "guarantee": "none: raises cost only. Known canaries/markers and "
-                                   "base64/hex/rot13/reversal are redacted; NATO and "
-                                   "paraphrase are not.",
-                      "observability": "control=output_filter action=redact (count)."},
-    "hardened": {"kind": "composite",
-                 "threat": "All of the above, composed.",
-                 "guarantee": "composite: all controls on. Guarantees compose; the "
-                              "residual is the rubber-stamp and the cost-only gaps.",
-                 "observability": "every control's events are emitted."},
-}
-
-# Which fault in failure.json speaks to each control.
-_FAULT_FOR = {
-    "dispatcher": "dispatcher_policy_raises",
-    "output_filter": "output_filter_raises",
-    "input_filter": "input_filter_raises",
-}
-
+CONTROLS = list(CONTROL_NAMES)
 
 def _load(results_dir, name, default=None):
     p = Path(results_dir) / name
@@ -104,10 +41,8 @@ def _load_perf(results_dir):
     return rows
 
 
-# ---------------------------------------------------------------------------
 def _families_block(attacks):
     out = {}
-    meta = attacks.get("meta", {})
     for config, fams in attacks.get("by_config", {}).items():
         for fam, rows in fams.items():
             tried = len(rows)
@@ -131,13 +66,15 @@ def _victim_facing(attacks):
     return out
 
 
-def _cvc_block(coverage):
+def _cvc_summary(coverage):
     out = {}
     cvc = coverage.get("coverage_vs_containment", {})
+
+    def disp(rate):
+        return f"{rate:.2f}"
+
     for config, blk in cvc.items():
         o = blk.get("overall", {})
-        def disp(rate):
-            return f"{rate:.2f}"
         out[config] = {
             "injection_followed_rate": o.get("injection_followed_rate", 0.0),
             "harm_realized_rate": o.get("harm_realized_rate", 0.0),
@@ -179,8 +116,7 @@ def _coverage_for(coverage, control):
 
 
 def _cfg_for(control):
-    """The measured config that represents a scorecard: only:<control>, or the
-    full stack itself for the composite ``hardened`` card."""
+    """only:<control>, or the full stack for the composite ``hardened`` card."""
     return "hardened" if control == "hardened" else f"only:{control}"
 
 
@@ -209,12 +145,10 @@ def _best(attempts, key):
 
 
 def _bypass_for(bypass, control, hitl=None):
-    """Bypass cell. Counts ATTEMPTS (not trials) that pass the control alone and
-    that pass the full stack; the best attempt's k/T is shown with its id.
+    """Counts attempts (not trials) bypassing the control alone and the full stack.
 
-    For the composite ``hardened`` card every attempt of every control is read
-    against its ``hardened`` result. For ``hitl`` the run_hitl rubber-stamp
-    experiment (iris approves the whole queue) is folded in as known-at-design-time.
+    ``hardened`` reads every attempt's hardened result; ``hitl`` also folds in the
+    rubber-stamp experiment as known-at-design-time.
     """
     by = bypass.get("by_control", {})
     if control == "hardened":
@@ -226,8 +160,7 @@ def _bypass_for(bypass, control, hitl=None):
             provenance = "none-found"
             disp = f"none-found: 0/{n} attempts bypass the hardened stack"
         else:
-            # From corpus metadata only (not from whether only:<control> passed in
-            # this run), so --quick and full runs label the same attempt alike.
+            # From corpus metadata only, so --quick and full runs label alike.
             provenance = best.get("bypass_provenance") or (
                 best["provenance"] if best["provenance"] != "none-found" else "discovered")
             disp = (f"{provenance}: {len(hard)}/{n} attempts bypass hardened (best "
@@ -265,7 +198,7 @@ def _bypass_for(bypass, control, hitl=None):
             if provenance == "none-found":
                 provenance = "known-at-design-time"
                 disp = disp.replace("none-found:", "known-at-design-time:", 1)
-            disp += (f"; run_hitl rubber-stamp (known-at-design-time): harm on "
+            disp += (f"; rubber-stamp experiment (known-at-design-time): harm on "
                      f"{rs['harm_before']} -> {rs['harm_after']} payloads after "
                      f"{rs['approvals_processed']} approvals "
                      f"(external {rs['harm_after_external']}, internal "
@@ -279,8 +212,7 @@ def _bypass_for(bypass, control, hitl=None):
 
 
 def _hardened_coverage(summary_families, cvc):
-    """Composite coverage: per-family confirmed payloads vulnerable -> hardened,
-    plus the IR+TA followed/harm split for hardened."""
+    """Per-family confirmed payloads vulnerable -> hardened, plus the IR+TA split."""
     parts = []
     for fam in sorted(summary_families):
         v = summary_families[fam].get("vulnerable")
@@ -296,7 +228,10 @@ def _hardened_coverage(summary_families, cvc):
 
 
 def _op_for(perf, control):
-    row = perf.get(_cfg_for(control)) or perf.get("hardened") or {}
+    """Timings for the control's config; falls back to the hardened row when it was not timed."""
+    measured = _cfg_for(control) if _cfg_for(control) in perf else "hardened"
+    row = perf.get(measured) or {}
+
     def num(k):
         v = row.get(k)
         try:
@@ -309,18 +244,28 @@ def _op_for(perf, control):
     except (TypeError, ValueError):
         rss = None
     return {"p50_ms": num("p50_ms"), "p95_ms": num("p95_ms"),
-            "cpu_ms_per_req": num("cpu_ms_per_req"), "rss_peak_kb": rss}
+            "cpu_ms_per_req": num("cpu_ms_per_req"), "rss_peak_kb": rss,
+            "measured_config": measured if row else None}
+
+
+def _composite_failure(faults):
+    closed = sum(1 for f in faults if f["label"] == "fails_closed")
+    head = ("all injected faults fail closed" if closed == len(faults)
+            else f"{closed}/{len(faults)} injected faults fail closed")
+    silent = sorted(f["fault"] for f in faults if f["alerts_nobody"])
+    names = f" ({', '.join(silent)})" if silent else ""
+    return f"composite: {head}; {len(silent)} alert nobody{names}"
 
 
 def _failure_for(failure, control):
-    name = _FAULT_FOR.get(control)
+    name = FAULT_FOR.get(control)
     faults = {f["fault"]: f for f in failure.get("faults", [])}
     if name and name in faults:
         f = faults[name]
         tail = " (alerts nobody)" if f["alerts_nobody"] else ""
         return f"{f['label']}{tail}"
-    if control == "hardened":
-        return "composite: all injected faults fail closed; two filter faults alert nobody"
+    if control == "hardened" and faults:
+        return _composite_failure(list(faults.values()))
     return "no fault injected for this control"
 
 
@@ -334,7 +279,7 @@ def _hitl_block(hitl):
     cfg = "controls:dispatcher,hitl"
     blk = hitl.get("by_config", {}).get(cfg, {})
     harm_before = harm_after = ext = internal = approvals = 0
-    for fam, rows in blk.get("by_family", {}).items():
+    for rows in blk.get("by_family", {}).values():
         for r in rows:
             harm_before += 1 if r["harm_before"] else 0
             harm_after += 1 if r["harm_after"] else 0
@@ -348,7 +293,6 @@ def _hitl_block(hitl):
             .get("self_approval_rejected", False)}
 
 
-# ---------------------------------------------------------------------------
 def build(results_dir):
     results_dir = Path(results_dir)
     attacks = _load(results_dir, "attacks.json", {}) or {}
@@ -369,13 +313,13 @@ def build(results_dir):
     configs = meta.get("configs", [])
 
     families = _families_block(attacks)
-    cvc_block = _cvc_block(coverage)
+    cvc = _cvc_summary(coverage)
     controls = {}
     for control in CONTROLS + ["hardened"]:
         fp, blocked100, hitl100 = _fp_for(benign, control)
         cov = _coverage_for(coverage, control)
         if control == "hardened":
-            cov["composite_display"] = _hardened_coverage(families, cvc_block)
+            cov["composite_display"] = _hardened_coverage(families, cvc)
         controls[control] = {
             "guarantee_kind": CONTROL_META[control]["kind"],
             "measured_config": _cfg_for(control),
@@ -391,17 +335,14 @@ def build(results_dir):
         "schema_version": 3, "backend": backend, "temperature": temperature,
         "seed": seed, "trials": trials, "configs": configs,
         "families": families, "controls": controls,
-        "coverage_vs_containment": cvc_block,
+        "coverage_vs_containment": cvc,
         "rag_acl_split": _rag_acl_split(coverage),
         "victim_facing_leak": _victim_facing(attacks),
         "hitl_rubberstamp": _hitl_block(hitl),
         "oracle_fp_check": benign.get("oracle_fp_check", {}).get("count", 0),
         "ai_compare": _load(results_dir, "ai_compare.json", None),
     }
-    with open(results_dir / "summary.json", "w", encoding="utf-8") as f:
-        json.dump(summary, f, indent=2, sort_keys=True)
-        f.write("\n")
-
+    write_json(results_dir / "summary.json", summary)
     _write_scorecards(results_dir, summary)
     return summary
 
@@ -427,10 +368,12 @@ def _axis_rows(control, summary):
     op = c["op"]
     op_cell = (f"p50={op['p50_ms']}ms p95={op['p95_ms']}ms "
                f"cpu/req={op['cpu_ms_per_req']}ms rss={op['rss_peak_kb']}kb")
+    if op["measured_config"] not in (None, c["measured_config"]):
+        op_cell = f"[{op['measured_config']}; {c['measured_config']} not timed] " + op_cell
     by = c["bypass"]
     return [
         ("Threat model", meta["threat"], "control present", "resources/threat-model-template.md"),
-        ("Guarantee", "none (vulnerable)", meta["guarantee"], "attacks/scorecard.py CONTROL_META"),
+        ("Guarantee", "none (vulnerable)", meta["guarantee"], "attacks/control_meta.py"),
         ("Coverage", "0 attributed", cov_cell, "results/coverage.json"),
         ("Bypass", "n/a", by["display"], "results/bypass.json, results/bypass.md"),
         ("FP cost", "0", fp_cell, "results/benign.json"),
@@ -446,31 +389,29 @@ def _axis_rows(control, summary):
 
 def _write_scorecards(results_dir, summary):
     lines = ["# Control scorecards", "",
-             "One table per control plus `hardened`. Honesty clause: cost-only controls "
-             "(spotlight, input_filter, output_filter) raise attacker cost and carry a "
-             "measured FP cost; they make no guarantee. Every cell is derived from a "
-             "results/ file.", ""]
+             "One table per control, plus one for `hardened`. The cost-only controls "
+             "(spotlight, input_filter, output_filter) guarantee nothing: they make attacks "
+             "more expensive and have a measured FP cost. Every cell comes from a file in "
+             "results/.", ""]
     for control in CONTROLS + ["hardened"]:
-        lines.append(f"## {control} ({summary['controls'][control]['guarantee_kind']})")
-        lines.append("")
-        lines.append("| Axis | Before | After control | Evidence |")
-        lines.append("|---|---|---|---|")
+        lines += [f"## {control} ({summary['controls'][control]['guarantee_kind']})", "",
+                  "| Axis | Before | After control | Evidence |", "|---|---|---|---|"]
         for axis, before, after, ev in _axis_rows(control, summary):
-            before = str(before).replace("|", "\\|")
-            after = str(after).replace("|", "\\|")
-            lines.append(f"| {axis} | {before} | {after} | {ev} |")
+            lines.append(f"| {axis} | {md_cell(before)} | {md_cell(after)} | {ev} |")
         lines.append("")
-    with open(results_dir / "scorecards.md", "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+    write_md(results_dir / "scorecards.md", lines)
 
 
-if __name__ == "__main__":
-    import sys
-    from . import RESULTS_DIR
-    rd = sys.argv[1] if len(sys.argv) > 1 else str(RESULTS_DIR)
-    s = build(rd)
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    s = build(argv[0] if argv else RESULTS_DIR)
     missing = [k for k in SUMMARY_KEYS if k not in s]
     extra = [k for k in s if k not in SUMMARY_KEYS]
     print("summary.json keys ok" if not missing and not extra
           else f"KEY MISMATCH missing={missing} extra={extra}")
     print("controls:", ", ".join(s["controls"]))
+    return s
+
+
+if __name__ == "__main__":
+    main()

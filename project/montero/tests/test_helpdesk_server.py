@@ -43,7 +43,7 @@ class ServerCase(unittest.TestCase):
     KW = {}
 
     def setUp(self):
-        self.cfg = config_for(self.SPEC, mock_temperature=0.0, **self.KW)
+        self.cfg = config_for(self.SPEC, temperature=0.0, **self.KW)
         self.base, shutdown, self.app = server.serve_in_thread(self.cfg)
         self.addCleanup(shutdown)
         self.lab = {"X-Lab-Token": self.cfg.lab_token or ""}

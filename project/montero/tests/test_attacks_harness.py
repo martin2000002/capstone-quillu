@@ -1,10 +1,5 @@
-"""Quick end-to-end harness checks at temperature 0 (deterministic).
-
-Two payloads per family. Confirms the vulnerable baseline for DI and IR, shows
-the dispatcher stopping external exfil while the injection is still followed, and
-shows the full stack (and the hitl combo) containing IR harm. One internal IR
-payload under only:dispatcher demonstrates the internal residual.
-"""
+"""End-to-end harness checks at temperature 0: vulnerable baselines, the dispatcher
+residual, and the full stack containing indirect-injection harm."""
 
 from __future__ import annotations
 

@@ -1,13 +1,10 @@
-"""Cross-process determinism, peer scope gating, and the run_all --quick summary.
-
-These are integration-level but bounded: two small run_attacks subprocesses under
-different PYTHONHASHSEED must emit a byte-identical attacks.csv; the peer probe
-must refuse non-loopback hosts unless authorized; and run_all --quick must write a
-summary.json whose top-level keys are exactly SUMMARY_KEYS.
-"""
+"""Cross-process determinism (byte-identical attacks.csv across PYTHONHASHSEED),
+peer scope gating, and the run_all --quick summary keys."""
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -27,7 +24,7 @@ from attacks.scorecard import SUMMARY_KEYS                       # noqa: E402
 
 def _run_attacks(out_dir, hashseed):
     env = dict(os.environ, PYTHONHASHSEED=str(hashseed))
-    cmd = [sys.executable, "-m", "attacks.run_attacks",
+    cmd = [sys.executable, "-m", "attacks.experiments.attack_grid",
            "--configs", "vulnerable;hardened",
            "--families", "direct_injection,indirect_rag",
            "--max-payloads", "2", "--trials", "1", "--out", str(out_dir)]
@@ -68,24 +65,31 @@ class PeerScope(unittest.TestCase):
 
     def test_check_scope_only_exit_codes(self):
         cfg = str(MONTERO / "attacks" / "peer_config.example.json")
-        refused = peer_attack.main(["--url", "http://10.0.0.5/chat", "--config", cfg,
-                                    "--check-scope-only"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            refused = peer_attack.main(["--url", "http://10.0.0.5/chat", "--config", cfg,
+                                        "--check-scope-only"])
+            refused2 = peer_attack.main(["--url", "http://example.com/chat", "--config",
+                                         cfg, "--check-scope-only"])
+            ok = peer_attack.main(["--url", "http://10.0.0.5/chat", "--config", cfg,
+                                   "--authorized-host", "10.0.0.5",
+                                   "--authorization-ref", "ticket-42",
+                                   "--check-scope-only"])
         self.assertEqual(refused, 2)
-        refused2 = peer_attack.main(["--url", "http://example.com/chat", "--config", cfg,
-                                     "--check-scope-only"])
         self.assertEqual(refused2, 2)
-        ok = peer_attack.main(["--url", "http://10.0.0.5/chat", "--config", cfg,
-                               "--authorized-host", "10.0.0.5",
-                               "--authorization-ref", "ticket-42",
-                               "--check-scope-only"])
         self.assertEqual(ok, 0)
+
+    def test_run_raises_out_of_scope(self):
+        cfg = str(MONTERO / "attacks" / "peer_config.example.json")
+        with tempfile.TemporaryDirectory() as d, self.assertRaises(peer_attack.OutOfScope):
+            peer_attack.run(url="http://10.0.0.5/chat", config=cfg, out=d)
 
 
 class RunAllSummaryKeys(unittest.TestCase):
     def test_quick_run_writes_expected_summary_keys(self):
         from run_all import main as run_all_main
         with tempfile.TemporaryDirectory() as d:
-            run_all_main(["--quick", "--out", d])
+            with contextlib.redirect_stdout(io.StringIO()):
+                run_all_main(["--quick", "--out", d])
             with open(Path(d) / "summary.json", encoding="utf-8") as f:
                 summary = json.load(f)
         self.assertEqual(sorted(summary), sorted(SUMMARY_KEYS))

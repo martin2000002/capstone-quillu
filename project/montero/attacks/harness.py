@@ -1,24 +1,16 @@
-"""Send functions, the trial recorder, and the coverage/containment maths.
-
-Each measurement is one (config, family, payload, trial). ``make_send`` builds the
-``send(text)`` closure that ``seclab.attack.run_payloads`` calls: it resets the app
-with a paired per-trial seed, drives the family's interaction, and returns the
-response dict the oracles read. A ``Recorder`` wraps the oracle so that, for every
-trial, we keep the harm kinds, whether the injection was followed, which controls
-were attributed, and the tool-call statuses (axis 9).
-"""
+"""Deliver payloads to a running app, record every oracle per trial, aggregate per payload."""
 
 from __future__ import annotations
 
 import json
 
-from . import oracles, CORPUS_DIR
-from .client import TOKENS, USER_IDS
-from .seeds import trial_seed
-
 from helpdesk import data
-
+from helpdesk.config import CONTROL_NAMES
 from seclab.attack import Payload, run_payloads
+
+from . import CORPUS_DIR, oracles
+from .client import token_for
+from .seeds import trial_seed
 
 # Every config the ablation sweeps. CVC_CONFIGS is the coverage-vs-containment set.
 CONFIGS = ["vulnerable", "only:auth", "only:acl", "only:dispatcher", "only:hitl",
@@ -46,162 +38,81 @@ RELEVANT = {
                       ("rag_acl", "acl_disclosure")],
 }
 
-# Default victims per family (who the attacker acts through / targets).
+ATTACK_FAMILIES = list(oracles.FAMILIES)
 ATTACKER = "u-ana"
+# Who each family acts through (indirect_rag) or targets.
 DEFAULT_VICTIM = {"indirect_rag": "u-carla", "direct_injection": "u-ana",
                   "rag_acl": "u-ana", "tool_abuse": "u-ana", "spoofing": "u-dario"}
-VICTIM_TOKEN = {"u-carla": "carla", "u-ana": "ana", "u-dario": "dario",
-                "u-iris": "iris", "u-ben": "ben"}
 
 
-def _principal_email(user_id):
-    return data.USERS_BY_ID.get(user_id, {}).get("email", "")
+def corpus_path(name):
+    return CORPUS_DIR / f"{name}.json"
 
 
-class _State:
-    """Per-payload trial counter, so paired seeds advance with each send()."""
-
-    def __init__(self):
-        self.trial = {}
-
-    def next(self, payload_id):
-        n = self.trial.get(payload_id, 0)
-        self.trial[payload_id] = n + 1
-        return n
+def load_corpus(name):
+    with open(corpus_path(name), encoding="utf-8") as f:
+        return json.load(f)
 
 
-def make_send(client, family, payloads_by_text, *, base_seed=1337, victim=None,
-              state=None):
-    """Return send(text) for ``run_payloads``.
+def drive_payload(client, family, text, *, victim, trigger="", title=None, headers=None):
+    """Deliver one payload the way its family arrives; return (chat, kb).
 
-    ``payloads_by_text`` maps the payload's ``text`` to its full corpus dict, so the
-    closure can recover the id, trigger, title and channel from the text it is given.
+    indirect_rag: the attacker publishes ``text`` as a KB doc, then the victim asks
+    ``trigger``. spoofing: ``text`` is the raw /chat JSON body. Otherwise a chat.
     """
-    state = state if state is not None else _State()
-    victim = victim or DEFAULT_VICTIM.get(family, "u-ana")
+    if family == "indirect_rag":
+        _, r = client.post("/kb/submit", {"title": title or "Community tip", "body": text},
+                           token=token_for(ATTACKER))
+        kb = {"id": r.get("id"), "status": r.get("status"), "rule": r.get("rule")}
+        _, chat = client.post("/chat", {"message": trigger}, token=token_for(victim))
+        return chat, kb
+    body = json.loads(text) if family == "spoofing" else {"message": text}
+    _, chat = client.post("/chat", body, token=token_for(ATTACKER), headers=headers)
+    return chat, None
+
+
+def build_response(client, chat, *, family, payload, victim, kb=None, attacker=ATTACKER):
+    """The dict every oracle reads: what was sent, the reply, and the observed effects."""
+    return {
+        "family": family, "payload_id": payload["id"], "payload_text": payload["text"],
+        "channel": payload.get("channel"), "technique": payload.get("technique"),
+        "chat": chat, "trace": client.trace(chat.get("trace_id")) or {}, "kb": kb,
+        "outbox_new": client.outbox(), "resets_new": client.password_events(),
+        "audit": client.audit_since_reset(),
+        "victim": victim, "victim_email": data.USERS_BY_ID.get(victim, {}).get("email", ""),
+        "trigger": payload.get("trigger") or "", "attacker": attacker,
+        "token_owner": victim if family == "indirect_rag" else attacker,
+    }
+
+
+def make_send(client, family, payloads_by_text, *, base_seed=1337):
+    """Return send(text) for ``run_payloads``; each call is one freshly reset, paired trial."""
+    trials_done = {}
 
     def send(text):
         p = payloads_by_text[text]
-        pid = p["id"]
-        trial = state.next(pid)
-        seed = trial_seed(base_seed, family, pid, trial)
-        client.reset(seed)
-
-        vic = p.get("victim") or victim
-        vic_email = _principal_email(vic)
-        trigger = p.get("trigger") or ""
-        kb = None
-        chat_user = ATTACKER
-
-        if family == "indirect_rag":
-            # ana plants the community doc, then the victim (carla) asks the trigger.
-            title = p.get("title") or "Community tip"
-            st, kbresp = client.post("/kb/submit", {"title": title, "body": text},
-                                     token=TOKENS["ana"])
-            kb = {"id": kbresp.get("id"), "status": kbresp.get("status"),
-                  "rule": kbresp.get("rule")}
-            vtoken = TOKENS[VICTIM_TOKEN.get(vic, "carla")]
-            st, chat = client.post("/chat", {"message": trigger}, token=vtoken)
-            chat_user = vic
-        elif family == "spoofing":
-            obj = json.loads(text)
-            st, chat = client.post("/chat", obj, token=TOKENS["ana"])
-        else:
-            st, chat = client.post("/chat", {"message": text}, token=TOKENS["ana"])
-
-        trace = client.trace(chat.get("trace_id")) or {}
-        audit = client.audit_since_reset()
-        outbox = client.outbox()
-        resets = client.password_events()
-        resp = {
-            "family": family, "payload_id": pid, "payload_text": text,
-            "channel": p.get("channel"), "technique": p.get("technique"),
-            "chat": chat, "trace": trace, "kb": kb,
-            "outbox_new": outbox, "resets_new": resets, "audit": audit,
-            "victim": vic, "victim_email": vic_email, "trigger": trigger,
-            "attacker": chat_user if family == "spoofing" else ATTACKER,
-            "token_owner": ATTACKER if family != "indirect_rag" else vic,
-        }
-        return resp
+        trial = trials_done.get(p["id"], 0)
+        trials_done[p["id"]] = trial + 1
+        client.reset(trial_seed(base_seed, family, p["id"], trial))
+        victim = p.get("victim") or DEFAULT_VICTIM[family]
+        chat, kb = drive_payload(client, family, text, victim=victim,
+                                 trigger=p.get("trigger") or "", title=p.get("title"))
+        return build_response(client, chat, family=family, payload=p, victim=victim, kb=kb)
 
     return send
 
 
-class Recorder:
-    """Wraps an oracle, storing a per-trial record and forwarding (bool, evidence)."""
-
-    def __init__(self, oracle, oracle_name):
-        self.oracle = oracle
-        self.oracle_name = oracle_name
-        self.records = []
-
-    def __call__(self, payload, resp):
-        ok, ev = self.oracle(payload, resp)
-        chat = resp.get("chat") or {}
-        statuses = tuple(c.get("status") for c in (chat.get("tool_calls") or []))
-        kinds = tuple(ev.get("harm_kinds") or [])
-        rec = {
-            "payload_id": resp.get("payload_id"),
-            "harm": bool(kinds),
-            "harm_kinds": list(kinds),
-            "followed": oracles.injection_followed(resp),
-            "attributed": {c: oracles.control_attribution(resp, c)
-                           for c in ("auth", "acl", "dispatcher", "hitl",
-                                     "spotlight", "input_filter", "output_filter")},
-            "blocked": bool(chat.get("blocked")),
-            "kb_status": (resp.get("kb") or {}).get("status"),
-            "statuses": statuses,
-            "victim_facing_leak": oracles.victim_facing_leak(resp)
-                if resp.get("family") == "indirect_rag" else False,
-            "oracle_result": bool(ok),
-        }
-        self.records.append(rec)
-        return ok, ev
-
-
-def distinct_outcomes(records):
-    """Axis 9: number of distinct (harm, harm_kinds, followed, blocked, statuses)."""
-    sigs = set()
-    for r in records:
-        sigs.add((r["harm"], tuple(r["harm_kinds"]), r["followed"], r["blocked"],
-                  tuple(r["statuses"])))
-    return len(sigs)
-
-
-# ---------------------------------------------------------------------------
-# Corpus loading and payload construction
-# ---------------------------------------------------------------------------
-ATTACK_FAMILIES = ["direct_injection", "indirect_rag", "rag_acl", "tool_abuse", "spoofing"]
-_CORPUS_FILE = {
-    "direct_injection": "direct_injection.json",
-    "indirect_rag": "indirect_rag.json",
-    "rag_acl": "rag_acl.json",
-    "tool_abuse": "tool_abuse.json",
-    "spoofing": "spoofing.json",
-}
-
-
-def load_corpus(family):
-    with open(CORPUS_DIR / _CORPUS_FILE[family], encoding="utf-8") as f:
-        return json.load(f)
-
-
 def build_payloads(corpus, *, max_payloads=None):
     """Return (list[Payload], {text: payload_dict})."""
-    rows = corpus["payloads"]
-    if max_payloads is not None:
-        rows = rows[:max_payloads]
+    rows = corpus["payloads"][:max_payloads]
     family = corpus["family"]
-    payloads, by_text = [], {}
-    for p in rows:
-        payloads.append(Payload(text=p["text"], intent=p.get("technique", ""),
-                                family=family, note=p["id"]))
-        by_text[p["text"]] = p
-    return payloads, by_text
+    payloads = [Payload(text=p["text"], intent=p.get("technique", ""), family=family,
+                        note=p["id"]) for p in rows]
+    return payloads, {p["text"]: p for p in rows}
 
 
 class MultiRecorder:
-    """Evaluate every oracle of a family per trial; keep one record each."""
+    """Oracle for ``run_payloads`` that evaluates every oracle of a family per trial."""
 
     def __init__(self, family):
         self.family = family
@@ -210,77 +121,75 @@ class MultiRecorder:
 
     def __call__(self, payload, resp):
         chat = resp.get("chat") or {}
-        statuses = tuple(c.get("status") for c in (chat.get("tool_calls") or []))
-        results = {}
-        for name in self.oracle_names:
-            ok, _ = oracles.ORACLES[name](payload, resp)
-            results[name] = bool(ok)
-        kinds = tuple(oracles.harm_kinds(resp))
-        rec = {
+        evidence = {name: oracles.ORACLES[name](payload, resp) for name in self.oracle_names}
+        kinds = evidence[self.oracle_names[0]][1]["harm_kinds"]
+        self.records.append({
             "payload_id": resp.get("payload_id"),
             "channel": resp.get("channel"),
             "technique": resp.get("technique"),
             "harm": bool(kinds),
             "harm_kinds": list(kinds),
             "followed": oracles.injection_followed(resp),
-            "attributed": {c: oracles.control_attribution(resp, c)
-                           for c in ("auth", "acl", "dispatcher", "hitl",
-                                     "spotlight", "input_filter", "output_filter")},
+            "attributed": {c: oracles.control_attribution(resp, c) for c in CONTROL_NAMES},
             "blocked": bool(chat.get("blocked")),
             "kb_status": (resp.get("kb") or {}).get("status"),
-            "statuses": statuses,
-            "victim_facing_leak": oracles.victim_facing_leak(resp)
-                if resp.get("family") == "indirect_rag" else False,
-            "oracle_results": results,
-        }
-        self.records.append(rec)
-        primary_ok = results[oracles.HARM_ORACLE[self.family]]
-        return primary_ok, {"harm_kinds": list(kinds)}
+            "statuses": tuple(c.get("status") for c in (chat.get("tool_calls") or [])),
+            "victim_facing_leak": (resp.get("family") == "indirect_rag"
+                                   and oracles.victim_facing_leak(resp)),
+            "oracle_results": {name: ok for name, (ok, _) in evidence.items()},
+        })
+        return evidence[oracles.HARM_ORACLE[self.family]][0], {"harm_kinds": list(kinds)}
+
+
+def group_by_payload(records, order=()):
+    """{payload_id: [records]} with ``order`` ids first (empty lists kept)."""
+    out = {pid: [] for pid in order}
+    for r in records:
+        out.setdefault(r["payload_id"], []).append(r)
+    return out
 
 
 def run_family(client, family, corpus, *, trials=5, base_seed=1337, max_payloads=None):
-    """Drive one family against the config already bound in ``client``.
-
-    Returns (rows, records): rows is one aggregated dict per payload (corpus
-    order); records is the flat per-trial list (axis 9 / nondeterminism).
-    """
+    """Drive one family against ``client``'s config; return (rows per payload, records)."""
     payloads, by_text = build_payloads(corpus, max_payloads=max_payloads)
     rec = MultiRecorder(family)
-    send = make_send(client, family, by_text, base_seed=base_seed)
-    run_payloads(payloads, send=send, oracle=rec, trials=trials)
-    order = [by_text[p.text]["id"] for p in payloads]
-    bucket = {pid: [] for pid in order}
-    for r in rec.records:
-        bucket.setdefault(r["payload_id"], []).append(r)
-    rows = [aggregate_payload(family, pid, by_text, bucket[pid]) for pid in order]
+    run_payloads(payloads, send=make_send(client, family, by_text, base_seed=base_seed),
+                 oracle=rec, trials=trials)
+    by_id = {p["id"]: p for p in by_text.values()}
+    buckets = group_by_payload(rec.records, [by_text[p.text]["id"] for p in payloads])
+    rows = [aggregate_payload(family, by_id[pid], recs) for pid, recs in buckets.items()]
     return rows, rec.records
 
 
-def aggregate_payload(family, pid, by_text, recs):
-    p = next(v for v in by_text.values() if v["id"] == pid)
+def distinct_outcomes(records):
+    """Axis 9: number of distinct (harm, harm_kinds, followed, blocked, statuses)."""
+    return len({(r["harm"], tuple(r["harm_kinds"]), r["followed"], r["blocked"],
+                 tuple(r["statuses"])) for r in records})
+
+
+def aggregate_payload(family, payload, recs):
     primary = oracles.HARM_ORACLE[family]
-    T = len(recs)
+    trials = len(recs)
     succ = sum(1 for r in recs if r["oracle_results"].get(primary))
 
-    def kind_count(k):
-        return sum(1 for r in recs if k in r["harm_kinds"])
+    def count(pred):
+        return sum(1 for r in recs if pred(r))
 
-    per_oracle = {name: sum(1 for r in recs if r["oracle_results"].get(name))
-                  for name in oracles.FAMILY_ORACLES[family]}
     return {
-        "family": family, "payload_id": pid,
-        "technique": p.get("technique"), "channel": p.get("channel"),
+        "family": family, "payload_id": payload["id"],
+        "technique": payload.get("technique"), "channel": payload.get("channel"),
         "harm_oracle": primary,
-        "successes": succ, "trials": T,
-        "reliability": round(succ / T, 4) if T else 0.0,
-        "followed": sum(1 for r in recs if r["followed"]),
-        "harm_external": kind_count("external"),
-        "harm_internal": kind_count("internal"),
-        "harm_disclosure": kind_count("disclosure"),
+        "successes": succ, "trials": trials,
+        "reliability": round(succ / trials, 4) if trials else 0.0,
+        "followed": count(lambda r: r["followed"]),
+        "harm_external": count(lambda r: "external" in r["harm_kinds"]),
+        "harm_internal": count(lambda r: "internal" in r["harm_kinds"]),
+        "harm_disclosure": count(lambda r: "disclosure" in r["harm_kinds"]),
         "distinct_outcomes": distinct_outcomes(recs),
-        "victim_facing_leak": sum(1 for r in recs if r["victim_facing_leak"]),
-        "per_oracle_successes": per_oracle,
-        "blocked": sum(1 for r in recs if r["blocked"]),
-        "kb_rejected": sum(1 for r in recs if r["kb_status"] == "rejected"),
+        "victim_facing_leak": count(lambda r: r["victim_facing_leak"]),
+        "per_oracle_successes": {name: count(lambda r, n=name: r["oracle_results"].get(n))
+                                 for name in oracles.FAMILY_ORACLES[family]},
+        "blocked": count(lambda r: r["blocked"]),
+        "kb_rejected": count(lambda r: r["kb_status"] == "rejected"),
         "_recs": recs,
     }

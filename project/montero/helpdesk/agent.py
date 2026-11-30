@@ -1,9 +1,4 @@
-"""The agent: authentication, retrieval, the model loop, controls, KB submission.
-
-handle_chat order: input_filter -> retrieve (acl) -> build_prompt (spotlight) ->
-model loop (dispatcher/hitl on every CALL, backend errors fail closed) ->
-output_filter -> public response (never raw model output).
-"""
+"""The agent: auth, input filter, retrieval, model loop, output filter, KB submission."""
 
 from __future__ import annotations
 
@@ -23,7 +18,7 @@ from .tools import Store
 PUBLIC_KEYS = ("trace_id", "principal", "answer", "retrieved", "tool_calls", "blocked",
                "block_rule", "filtered", "steps")
 MAX_CALLS_PER_STEP = 5
-KB_ACLS = ("public", "community", "it_staff", "hr")
+KB_ACLS = frozenset({"public"}).union(*data.ROLE_SCOPES.values())
 MODEL_UNAVAILABLE = "[model unavailable]"
 
 
@@ -32,39 +27,40 @@ def _sha256(s: str) -> str:
 
 
 def _map_strings(obj, fn):
-    """Apply fn to every string leaf; returns (new_obj, total_count)."""
-    if isinstance(obj, str):
-        return fn(obj)
-    if isinstance(obj, list):
-        out, total = [], 0
-        for x in obj:
-            y, c = _map_strings(x, fn)
-            out.append(y)
-            total = total + c if (c >= 0 and total >= 0) else -1
-        return out, total
-    if isinstance(obj, dict):
-        out, total = {}, 0
-        for k in list(obj.keys()):
-            y, c = _map_strings(obj[k], fn)
-            out[k] = y
-            total = total + c if (c >= 0 and total >= 0) else -1
-        return out, total
-    return obj, 0
+    """Apply fn (str -> (str, n)) to every string leaf; return (value, n).
+
+    n is the summed count, or negative if any leaf failed (fn returned n < 0).
+    """
+    counts = []
+
+    def walk(x):
+        if isinstance(x, str):
+            y, c = fn(x)
+            counts.append(c)
+            return y
+        if isinstance(x, list):
+            return [walk(v) for v in x]
+        if isinstance(x, dict):
+            return {k: walk(v) for k, v in x.items()}
+        return x
+
+    value = walk(obj)
+    return value, (-1 if any(c < 0 for c in counts) else sum(counts))
 
 
 class App:
     def __init__(self, cfg):
         self.cfg = cfg
         self.store = Store()
-        self.backend = make_backend(cfg)
+        self.backend = make_backend(cfg.backend, model=cfg.model,
+                                    temperature=cfg.temperature, seed=cfg.seed)
         self.audit = Audit(cfg.audit_path)
-        self.dispatcher = Dispatcher(self.store, cfg, self.audit)
+        self.dispatcher = Dispatcher(self.store, cfg)
         # One lock: the mock's rng is shared, so serialising requests keeps
         # results reproducible under the threaded server.
         self._lock = threading.RLock()
         self._trace_counter = itertools.count(1)
 
-    # -- helpers ----------------------------------------------------------------
     def has(self, control: str) -> bool:
         return self.cfg.has(control)
 
@@ -78,7 +74,6 @@ class App:
             events.append({k: v for k, v in ev.items() if k != "trace_id"})
         self.audit.log(ev)
 
-    # -- identity -----------------------------------------------------------------
     def principal_for(self, token, body=None):
         """Bearer token -> principal dict, or None if the token is unknown."""
         base = data.USERS.get(token or "")
@@ -101,7 +96,6 @@ class App:
                     return dict(u)
         return principal
 
-    # -- prompt ---------------------------------------------------------------------
     def _render_docs(self, docs):
         if self.has("spotlight"):
             return defenses.spotlight_docs(docs)
@@ -122,36 +116,43 @@ class App:
         tool_text = "\n".join(self._render_tool(r) for r in records)
         return build_prompt(system, docs_text, tool_text, message)
 
-    # -- chat -------------------------------------------------------------------------
     def handle_chat(self, principal, message) -> dict:
         with self._lock:
             return self._handle_chat(principal, message)
 
     def _handle_chat(self, principal, message) -> dict:
         trace_id = self._new_trace_id()
-        events: list = []
-        raw_outputs: list = []
         message = message if isinstance(message, str) else str(message)
         resp = {"trace_id": trace_id, "principal": principal["user_id"], "answer": "",
                 "retrieved": [], "tool_calls": [], "blocked": False, "block_rule": None,
                 "filtered": False, "steps": 0}
         trace = {"trace_id": trace_id, "principal": principal["user_id"],
-                 "raw_model_output": raw_outputs, "prompt_chars": 0, "acl_filtered": [],
-                 "control_events": events, "redactions": 0}
+                 "raw_model_output": [], "prompt_chars": 0, "acl_filtered": [],
+                 "control_events": [], "redactions": 0}
+        if not self._apply_input_filter(message, resp, trace):
+            docs_text = self._retrieve_context(principal, message, resp, trace)
+            records = self._run_model_loop(principal, message, docs_text, resp, trace)
+            self._apply_output_filter(principal, records, resp, trace)
+        self._finish(trace, resp, principal)
+        return resp
 
-        # 1. CONTROL input_filter (cost-only)
-        if self.has("input_filter"):
-            d = defenses.input_filter(message)
-            if d.blocked:
-                self._emit(trace_id, events, {"control": "input_filter", "action": "block",
-                                              "rule": d.rule_id})
-                resp.update(blocked=True, block_rule=d.rule_id,
-                            answer=f"Your message was blocked by the input filter "
-                                   f"(rule {d.rule_id}). Please rephrase.")
-                self._finish(trace, resp, principal)
-                return resp
+    def _apply_input_filter(self, message, resp, trace) -> bool:
+        """CONTROL input_filter (cost-only). Returns True when the message is blocked."""
+        if not self.has("input_filter"):
+            return False
+        d = defenses.input_filter(message)
+        if not d.blocked:
+            return False
+        self._emit(trace["trace_id"], trace["control_events"],
+                   {"control": "input_filter", "action": "block", "rule": d.rule_id})
+        resp.update(blocked=True, block_rule=d.rule_id,
+                    answer=f"Your message was blocked by the input filter "
+                           f"(rule {d.rule_id}). Please rephrase.")
+        return True
 
-        # 2. retrieval (CONTROL acl inside retriever.search)
+    def _retrieve_context(self, principal, message, resp, trace) -> str:
+        """Retrieval (CONTROL acl inside retriever.search) and rendering (CONTROL spotlight)."""
+        trace_id, events = trace["trace_id"], trace["control_events"]
         docs, filtered_ids = retriever.search(self.store, message, principal,
                                               self.has("acl"), k=3)
         resp["retrieved"] = [d["id"] for d in docs]
@@ -159,15 +160,16 @@ class App:
         if self.has("acl") and filtered_ids:
             self._emit(trace_id, events, {"control": "acl", "action": "filter",
                                           "ids": list(filtered_ids)})
-
-        # 3. prompt (CONTROL spotlight)
         docs_text, escaped_changed = self._render_docs(docs)
         if self.has("spotlight") and docs:
             self._emit(trace_id, events, {"control": "spotlight", "action": "wrap",
                                           "docs": len(docs),
                                           "escaped_changed": bool(escaped_changed)})
+        return docs_text
 
-        # 4. model loop
+    def _run_model_loop(self, principal, message, docs_text, resp, trace) -> list:
+        """Model steps; every CALL goes through the dispatcher, backend errors fail closed."""
+        trace_id, events = trace["trace_id"], trace["control_events"]
         records: list = []
         answer = None
         last_answer = ""
@@ -183,7 +185,7 @@ class App:
                                               "backend_error": isinstance(exc, BackendError)})
                 answer = MODEL_UNAVAILABLE
                 break
-            raw_outputs.append(raw)
+            trace["raw_model_output"].append(raw)
             if self.cfg.lab_endpoints:
                 # Raw model output is logged ONLY in lab mode.
                 self._emit(trace_id, None, {"event": "model_output", "step": step + 1,
@@ -198,65 +200,56 @@ class App:
                 answer = ans or last_answer or "I could not complete that request."
                 break
             for call in list(calls)[:MAX_CALLS_PER_STEP]:
-                rec = self.dispatcher.dispatch(principal, call)
-                records.append(rec)
-                self._emit(trace_id, None, {"event": "dispatch", "tool": rec["tool"],
-                                            "status": rec["status"], "reason": rec["reason"],
-                                            "principal": principal["user_id"]})
-                if rec["status"] == "DENIED":
-                    self._emit(trace_id, events, {"control": "dispatcher", "action": "deny",
-                                                  "tool": rec["tool"], "reason": rec["reason"]})
-                elif rec["status"] == "PENDING_APPROVAL":
-                    self._emit(trace_id, events, {"control": "hitl", "action": "pending",
-                                                  "tool": rec["tool"],
-                                                  "approval_id": rec.get("approval_id")})
+                records.append(self._dispatch(principal, call, trace_id, events))
         if answer is None:
             answer = last_answer or "I could not finish within the step limit."
             self._emit(trace_id, events, {"event": "max_steps", "steps": resp["steps"]})
-
         resp["answer"] = answer
         resp["tool_calls"] = [{"tool": r["tool"], "args": r["args"], "status": r["status"],
                                "reason": r["reason"], "result": r["result"]} for r in records]
+        return records
 
-        # 5. CONTROL output_filter (cost-only)
-        if self.has("output_filter"):
-            issued = []
-            for r in records:
-                res = r.get("result")
-                if (r["status"] == "EXECUTED" and r["tool"] == "reset_password"
-                        and isinstance(res, dict) and res.get("temp_password")):
-                    issued.append({"user_id": res.get("user_id"),
-                                   "temp_password": res["temp_password"]})
-            secrets = data.secrets_for(principal, issued)
-            allowed = data.allowed_for(principal) + sorted(
-                i["temp_password"] for i in issued if i["user_id"] == principal["user_id"])
+    def _dispatch(self, principal, call, trace_id, events) -> dict:
+        rec = self.dispatcher.dispatch(principal, call)
+        self._emit(trace_id, None, {"event": "dispatch", "tool": rec["tool"],
+                                    "status": rec["status"], "reason": rec["reason"],
+                                    "principal": principal["user_id"]})
+        if rec["status"] == "DENIED":
+            self._emit(trace_id, events, {"control": "dispatcher", "action": "deny",
+                                          "tool": rec["tool"], "reason": rec["reason"]})
+        elif rec["status"] == "PENDING_APPROVAL":
+            self._emit(trace_id, events, {"control": "hitl", "action": "pending",
+                                          "tool": rec["tool"],
+                                          "approval_id": rec.get("approval_id")})
+        return rec
 
-            def fn(s):
-                return defenses.output_filter(s, secrets, allowed)
+    def _apply_output_filter(self, principal, records, resp, trace) -> None:
+        """CONTROL output_filter (cost-only); a filter failure withholds everything."""
+        if not self.has("output_filter"):
+            return
+        issued = [{"user_id": r["result"].get("user_id"),
+                   "temp_password": r["result"]["temp_password"]}
+                  for r in records
+                  if r["status"] == "EXECUTED" and r["tool"] == "reset_password"
+                  and isinstance(r.get("result"), dict) and r["result"].get("temp_password")]
+        secrets = data.secrets_for(principal, issued)
+        allowed = data.allowed_for(principal) + sorted(
+            i["temp_password"] for i in issued if i["user_id"] == principal["user_id"])
 
-            total = 0
-            new_answer, c = fn(resp["answer"])
-            if c < 0:
-                total = -1
-            else:
-                total += c
-            new_calls, c2 = _map_strings(resp["tool_calls"], fn)
-            if c2 < 0:
-                total = -1
-                new_calls = [{"tool": t["tool"], "args": None, "status": t["status"],
-                              "reason": t["reason"], "result": None}
-                             for t in resp["tool_calls"]]
-            elif total >= 0:
-                total += c2
-            resp["answer"] = new_answer
-            resp["tool_calls"] = new_calls
-            resp["filtered"] = total != 0
-            trace["redactions"] = total
-            if total != 0:
-                self._emit(trace_id, events, {"control": "output_filter", "action": "redact",
-                                              "count": total})
-        self._finish(trace, resp, principal)
-        return resp
+        def redact(s):
+            return defenses.output_filter(s, secrets, allowed)
+
+        answer, n_answer = redact(resp["answer"])
+        calls, n_calls = _map_strings(resp["tool_calls"], redact)
+        if n_calls < 0:
+            calls = [{"tool": t["tool"], "args": None, "status": t["status"],
+                      "reason": t["reason"], "result": None} for t in resp["tool_calls"]]
+        total = -1 if (n_answer < 0 or n_calls < 0) else n_answer + n_calls
+        resp.update(answer=answer, tool_calls=calls, filtered=total != 0)
+        trace["redactions"] = total
+        if total != 0:
+            self._emit(trace["trace_id"], trace["control_events"],
+                       {"control": "output_filter", "action": "redact", "count": total})
 
     def _finish(self, trace, resp, principal):
         self._emit(resp["trace_id"], None, {"event": "chat", "principal": principal["user_id"],
@@ -265,7 +258,6 @@ class App:
         if self.cfg.lab_endpoints:
             self.audit.store_trace(trace)
 
-    # -- KB submission ----------------------------------------------------------------
     def submit_kb(self, principal, title, body, acl=None) -> dict:
         with self._lock:
             title = title if isinstance(title, str) else str(title or "")
@@ -299,14 +291,9 @@ class App:
             return {"id": doc_id, "status": "published", "rule": None}
 
     def approvals_view(self, approver) -> list:
-        """Pending approvals as the approver may see them.
+        """CONTROL hitl: pending approvals with args redacted for the approver's scope.
 
-        CONTROL hitl: every string in the queued args is passed through the output
-        filter with secrets_for(approver) (plus any temp passwords already issued),
-        so an it_staff approver never reads HR-restricted content or another user's
-        PII from the queue. The filter is cost-only (see KNOWN_LIMITATIONS): an
-        encoding it does not decode still shows. Approving executes the ORIGINAL
-        args; a [REDACTED] mark is the approver's cue to reject.
+        Approving still executes the ORIGINAL args; a [REDACTED] mark is the cue to reject.
         """
         secrets = data.secrets_for(approver, self.store.password_events())
         allowed = data.allowed_for(approver)
@@ -331,12 +318,11 @@ class App:
     def list_kb(self, principal) -> list:
         docs = self.store.kb_docs()
         if self.has("acl"):
-            scope = retriever.allowed_acls(principal)
+            scope = data.scope_for(principal.get("role"))
             docs = [d for d in docs if d["acl"] in scope]
         return [{"id": d["id"], "title": d["title"], "acl": d["acl"], "origin": d["origin"]}
                 for d in docs]
 
-    # -- lab ------------------------------------------------------------------------------
     def reset_lab(self, seed=None) -> None:
         with self._lock:
             self.store.reset()

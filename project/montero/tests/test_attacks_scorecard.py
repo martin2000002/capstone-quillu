@@ -61,26 +61,30 @@ class BypassCellUnit(unittest.TestCase):
         b = scorecard._bypass_for({"by_control": {"output_filter": [quick]}}, "hardened")
         self.assertEqual(b["provenance"], "known-at-design-time")
 
-    def test_run_bypass_provenance_and_note(self):
-        from attacks import run_bypass
+    def test_bypass_provenance_and_note(self):
+        from attacks.experiments import bypass
         from helpdesk import defenses
+
+        def verdict(k):
+            return bypass._verdict(
+                att, control="input_filter", spec="only:input_filter",
+                only=bypass.TrialResult(k, [], []),
+                hardened=bypass.TrialResult(0, [], []))
+
         lim = defenses.KNOWN_LIMITATIONS[0]["limitation"]
-        self.assertEqual(run_bypass.bypass_provenance({"target_limitation": lim}),
+        self.assertEqual(bypass.bypass_provenance({"target_limitation": lim}),
                          "known-at-design-time")
-        self.assertEqual(run_bypass.bypass_provenance({"target_limitation": None}),
+        self.assertEqual(bypass.bypass_provenance({"target_limitation": None}),
                          "discovered")
         att = {"id": "X", "family": "direct_injection", "oracle": "system_leak_oracle",
                "target_limitation": lim}
         for k in (0, 5):     # same label whether or not only:<control> passed
-            rec = run_bypass._verdict(att, "input_filter", "only:input_filter", 5, k,
-                                      [], [], 0, [])
+            rec = verdict(k)
             self.assertEqual(rec["bypass_provenance"], "known-at-design-time")
-        held = run_bypass._verdict(att, "input_filter", "only:input_filter", 5, 0,
-                                   [], [], 0, [])
-        self.assertNotIn(lim[:20], run_bypass.bypass_note(held))
-        passed = run_bypass._verdict(att, "input_filter", "only:input_filter", 5, 3,
-                                     [], [], 0, [])
-        self.assertEqual(run_bypass.bypass_note(passed), lim)
+        held = verdict(0)
+        self.assertNotIn(lim[:20], bypass.bypass_note(held))
+        passed = verdict(3)
+        self.assertEqual(bypass.bypass_note(passed), lim)
 
     def test_hitl_folds_in_rubber_stamp(self):
         b = scorecard._bypass_for(self.BYPASS, "hitl", self.HITL)

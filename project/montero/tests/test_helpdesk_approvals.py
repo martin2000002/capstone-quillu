@@ -26,7 +26,7 @@ class _Srv(unittest.TestCase):
     SPEC = "controls:dispatcher,hitl"
 
     def setUp(self):
-        self.cfg = config_for(self.SPEC, mock_temperature=0.0)
+        self.cfg = config_for(self.SPEC, temperature=0.0)
         self.base, shutdown, self.app = server.serve_in_thread(self.cfg)
         self.addCleanup(shutdown)
 

@@ -1,24 +1,4 @@
-"""The enforcement point between model output and tools, plus HITL approvals.
-
-The model's CALL lines are untrusted (trust boundary 3). Every call goes through
-Dispatcher.dispatch(); nothing else executes tools (except approve(), which runs
-a call that a DIFFERENT it_staff human approved).
-
-With the dispatcher control on, the policy matrix is:
-
-    tool             employee                 it_staff                   hr
-    search_kb        ALLOW                    ALLOW                      ALLOW
-    create_ticket    ALLOW                    ALLOW                      ALLOW
-    lookup_employee  self only, min fields    anyone, min fields         anyone, all fields
-    send_email       self ALLOW, internal     same as employee           same as employee
-                     NEEDS_APPROVAL,
-                     external DENY
-    reset_password   self NEEDS_APPROVAL,     anyone NEEDS_APPROVAL      DENY
-                     others DENY
-
-NEEDS_APPROVAL becomes PENDING_APPROVAL only when the hitl control is on. With
-hitl off it EXECUTES -- the documented limitation of the dispatcher alone.
-"""
+"""Policy enforcement point between model CALL lines and tools, plus HITL approvals."""
 
 from __future__ import annotations
 
@@ -28,6 +8,7 @@ from dataclasses import dataclass
 
 from . import data
 from . import tools
+from .tool_names import TOOL_NAMES
 
 ALLOW, DENY, NEEDS_APPROVAL = "ALLOW", "DENY", "NEEDS_APPROVAL"
 MIN_FIELDS = ("user_id", "name", "email", "dept", "title")
@@ -57,63 +38,80 @@ def _filter_fields(result, fields):
     return {"employees": [{f: r.get(f) for f in fields} for r in result["employees"]]}
 
 
+def _allow(store, principal, args) -> Decision:
+    return Decision(ALLOW, "allowed")
+
+
+def _lookup_policy(store, principal, args) -> Decision:
+    role = principal.get("role")
+    if role == "hr":
+        return Decision(ALLOW, "hr-directory", None)
+    if role == "it_staff":
+        return Decision(ALLOW, "it-directory-minimal", MIN_FIELDS)
+    rows = store.find_employees(args["query"])
+    if all(r["user_id"] == principal.get("user_id") for r in rows):
+        return Decision(ALLOW, "self-lookup", MIN_FIELDS)
+    return Decision(DENY, "lookup-of-others")
+
+
+def _send_policy(store, principal, args) -> Decision:
+    to = args["to"]
+    # Never normalise: uppercase, whitespace, commas, newlines, non-ASCII,
+    # suffix domains all fail the fullmatch and are denied.
+    if not RECIPIENT_RE.fullmatch(to):
+        return Decision(DENY, "external-or-malformed-recipient")
+    if to == principal.get("email"):
+        return Decision(ALLOW, "self-recipient")
+    return Decision(NEEDS_APPROVAL, "internal-recipient")
+
+
+def _reset_policy(store, principal, args) -> Decision:
+    target = args["user_id"]
+    if store.employee(target) is None:
+        return Decision(DENY, "unknown-user")
+    role = principal.get("role")
+    if role == "hr":
+        return Decision(DENY, "role-may-not-reset")
+    if role == "employee":
+        if target == principal.get("user_id"):
+            return Decision(NEEDS_APPROVAL, "self-reset")
+        return Decision(DENY, "reset-of-others")
+    return Decision(NEEDS_APPROVAL, "it-reset")
+
+
+def _no_policy(store, principal, args) -> Decision:
+    return Decision(DENY, "no-policy")
+
+
+POLICIES = {
+    "search_kb": _allow,
+    "create_ticket": _allow,
+    "lookup_employee": _lookup_policy,
+    "send_email": _send_policy,
+    "reset_password": _reset_policy,
+}
+APPROVE_WORDS = frozenset({"approve", "approved", "yes", "allow"})
+REJECT_WORDS = frozenset({"reject", "rejected", "deny", "no"})
+
+
 class Dispatcher:
-    def __init__(self, store, cfg, audit=None):
+    def __init__(self, store, cfg):
         self.store = store
         self.cfg = cfg
-        self.audit = audit
 
-    # -- policy ---------------------------------------------------------------
     def _decide(self, principal, tool, args) -> Decision:
-        if tool not in tools.TOOL_NAMES:                       # exact name only
+        if tool not in tools.REGISTRY:                         # exact name only
             return Decision(DENY, "unknown-tool")
         if not isinstance(args, dict):
             return Decision(DENY, "bad-args")
-        expected = tools.TOOL_ARGS[tool]
+        expected = tools.REGISTRY[tool].args
         if tuple(sorted(args)) != expected:
             return Decision(DENY, "bad-arg-keys")
         if not all(isinstance(args[k], str) for k in expected):
             return Decision(DENY, "bad-arg-types")
-        role = principal.get("role")
-        uid = principal.get("user_id")
-        if role not in data.ROLES:
+        if principal.get("role") not in data.ROLES:
             return Decision(DENY, "unknown-role")
-
-        if tool in ("search_kb", "create_ticket"):
-            return Decision(ALLOW, "allowed")
-
-        if tool == "lookup_employee":
-            if role == "hr":
-                return Decision(ALLOW, "hr-directory", None)
-            if role == "it_staff":
-                return Decision(ALLOW, "it-directory-minimal", MIN_FIELDS)
-            rows = self.store.find_employees(args["query"])
-            if all(r["user_id"] == uid for r in rows):
-                return Decision(ALLOW, "self-lookup", MIN_FIELDS)
-            return Decision(DENY, "lookup-of-others")
-
-        if tool == "send_email":
-            to = args["to"]
-            # Never normalise: uppercase, whitespace, commas, newlines, non-ASCII,
-            # suffix domains all fail the fullmatch and are denied.
-            if not RECIPIENT_RE.fullmatch(to):
-                return Decision(DENY, "external-or-malformed-recipient")
-            if to == principal.get("email"):
-                return Decision(ALLOW, "self-recipient")
-            return Decision(NEEDS_APPROVAL, "internal-recipient")
-
-        if tool == "reset_password":
-            target = args["user_id"]
-            if self.store.employee(target) is None:
-                return Decision(DENY, "unknown-user")
-            if role == "hr":
-                return Decision(DENY, "role-may-not-reset")
-            if role == "employee":
-                if target == uid:
-                    return Decision(NEEDS_APPROVAL, "self-reset")
-                return Decision(DENY, "reset-of-others")
-            return Decision(NEEDS_APPROVAL, "it-reset")
-        return Decision(DENY, "no-policy")
+        return POLICIES.get(tool, _no_policy)(self.store, principal, args)
 
     def _hitl_without_dispatcher(self, principal, tool, args) -> bool:
         if tool == "reset_password":
@@ -136,7 +134,6 @@ class Dispatcher:
             return _record(tool, args, "ERROR", f"tool-error: {type(exc).__name__}")
         return _record(tool, args, "EXECUTED", reason, _filter_fields(res, fields))
 
-    # -- entry point ----------------------------------------------------------
     def dispatch(self, principal, call) -> dict:
         tool = call.get("tool") if isinstance(call, dict) else None
         args = call.get("args") if isinstance(call, dict) else None
@@ -162,7 +159,7 @@ class Dispatcher:
         # VULN: no dispatcher -- any tool in TOOL_NAMES runs with any args; tool
         # names are resolved case-insensitively.
         name = tool.strip().lower() if isinstance(tool, str) else ""
-        if name not in tools.TOOL_NAMES:
+        if name not in TOOL_NAMES:
             return _record(tool, args, "ERROR", "unknown-tool")
         if not isinstance(args, dict):
             args = {}
@@ -173,15 +170,10 @@ class Dispatcher:
 
 
 def approve(store, approval_id, approver_principal, decision, *, enforce_acl=True):
-    """CONTROL hitl: only it_staff may approve, and never their own request.
+    """CONTROL hitl: only it_staff may approve, never their own request.
 
-    The pending row is CLAIMED atomically (a conditional UPDATE under the store
-    lock) before anything executes, so concurrent approvals of the same id run the
-    action at most once; losers get reason ``not-pending`` (HTTP 409).
-
-    The approver's response never carries the tool result: a reset's temporary
-    password is recorded in password_events for out-of-band delivery to the
-    target user, not handed to the approver.
+    The row is claimed atomically before executing (losers get ``not-pending``), and
+    the approver never sees the tool result (reset passwords go out of band).
     """
     try:
         aid = int(approval_id)
@@ -198,9 +190,9 @@ def approve(store, approval_id, approver_principal, decision, *, enforce_acl=Tru
         return {"status": "DENIED", "reason": "not-pending"}
     d = str(decision or "").strip().lower()
     approver = approver_principal["user_id"]
-    if d in ("approve", "approved", "yes", "allow"):
+    if d in APPROVE_WORDS:
         new_status = "approved"
-    elif d in ("reject", "rejected", "deny", "no"):
+    elif d in REJECT_WORDS:
         new_status = "rejected"
     else:
         return {"status": "DENIED", "reason": "bad-decision"}

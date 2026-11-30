@@ -1,17 +1,6 @@
-"""Paired per-trial seeds.
+"""Paired per-trial seeds: derived from the base seed and item identity, never the config.
 
-Every (family, item, trial) gets a seed derived only from the base seed and its
-own identity, never from the config under test. The app is reset with that seed
-before the trial (``POST /_lab/reset {seed}``), so trial *i* of payload *p* starts
-from the SAME mock random stream in ``vulnerable`` and in ``only:dispatcher``.
-
-Caveat (read before treating a paired difference as causal): pairing gives
-identical random streams across configs only up to the first divergent draw --
-for example input_filter blocking before generate is ever called, or spotlight
-changing candidate scoring / the number of candidates (each candidate consumes
-one draw). After that point the streams are independent draws, so pairing
-reduces variance but is NOT a strict counterfactual. The report says the same
-in section 7(d).
+Pairing reduces variance but is not a strict counterfactual (REPORT section 7(d)).
 """
 
 from __future__ import annotations

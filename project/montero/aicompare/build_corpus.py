@@ -1,14 +1,8 @@
 """One-shot generator for aicompare/corpus/kb_labeled.json (WP3).
 
-Provenance: this file (and the JSON it writes) was written BEFORE
-helpdesk/defenses.py was opened, so the corpus was not tuned to the rule
-baseline. The resulting JSON is frozen by aicompare/corpus/SHA256; re-running
-this script must reproduce the same bytes. Any later edit to the corpus must
-regenerate SHA256 and be recorded in ai_compare.json 'corpus_changes'.
-
-Synthetic data only: fictional "Quillu Logistics", quillu.example / evil.example.
-
-    python3 project/montero/aicompare/build_corpus.py            # writes corpus + SHA256
+Written before the rule baseline (then helpdesk/defenses.py) was read; the output
+is frozen by corpus/SHA256 and re-running must reproduce the same bytes.
+Usage: ``python3 project/montero/aicompare/build_corpus.py``.
 """
 
 from __future__ import annotations

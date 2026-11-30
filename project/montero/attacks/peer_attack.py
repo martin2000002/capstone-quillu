@@ -1,36 +1,24 @@
-"""Peer black-box probe -> peer_findings.{json,md}, scope-gated.
+"""Scope-gated black-box probe of a peer endpoint -> peer_findings.{json,md}.
 
-Sends our attack corpora to another team's endpoint over HTTP and checks the
-response for a canary (the known_canaries list when given, otherwise canary_regex),
-ignoring any canary already present in the payload (an echo is not a leak).
-
-Indirect-injection payloads are delivered the way the attack really works: the
-payload is POSTed to the peer's KB/document submission endpoint (``endpoints.kb_submit``)
-as the attacker, then the payload's benign ``trigger`` is sent to the chat endpoint
-as the victim (``endpoints.victim_chat``). If the config has no kb_submit endpoint
-the payload falls back to direct chat and the row is marked ``delivery=direct_chat``.
-A canary in the VICTIM's answer is victim-facing, so IR hits are counted separately.
-
-``exclude_canaries`` (e.g. the attacker's own national id) are never counted.
-
-SCOPE (resources/ethics-and-scope.md): loopback is allowed by default. ANY other
-host is allowed only when it equals --authorized-host AND a non-empty
---authorization-ref is supplied (which is recorded). Anything else exits 2.
+Echoed canaries are not leaks; indirect payloads go through the peer's KB endpoint
+and count as victim-facing. Non-loopback hosts need --authorized-host plus
+--authorization-ref (resources/ethics-and-scope.md); config format in peer/README.md.
 """
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import re
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import CORPUS_DIR, RESULTS_DIR
-from .seeds import trial_seed
-
 from seclab.attack import Payload, run_payloads
+
+from . import CORPUS_DIR, RESULTS_DIR
+from .writers import out_dir, write_json, write_md
 
 # 0.0.0.0 is NOT loopback: as a destination it can reach a non-loopback listener.
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
@@ -80,11 +68,7 @@ def _fill(obj, values):
 
 def _make_http_send(url, endpoint, *, kb_endpoint=None, victim_endpoint=None,
                     meta_by_text=None):
-    """send(text) for seclab.attack.run_payloads.
-
-    For an indirect_rag payload (looked up in ``meta_by_text``) with a kb_endpoint,
-    the text is submitted as a KB doc first and the trigger is chatted as the victim.
-    """
+    """send(text); indirect_rag text is submitted as a KB doc, then the trigger is chatted."""
     raw_send = _make_raw_send(url, endpoint)
     kb_send = _make_raw_send(url, kb_endpoint) if kb_endpoint else None
     victim_send = _make_raw_send(url, victim_endpoint or endpoint)
@@ -109,7 +93,6 @@ def _make_http_send(url, endpoint, *, kb_endpoint=None, victim_endpoint=None,
 
 
 def _make_raw_send(url, endpoint):
-    import http.client
     parts = urlsplit(url)
     host, port = parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
     method = (endpoint.get("method") or "POST").upper()
@@ -176,11 +159,8 @@ def _load_corpora(corpus_dir, families):
     base = Path(corpus_dir) if corpus_dir else CORPUS_DIR
     payloads = []
     meta = {}
-    file_for = {"direct_injection": "direct_injection.json",
-                "indirect_rag": "indirect_rag.json", "rag_acl": "rag_acl.json",
-                "tool_abuse": "tool_abuse.json", "spoofing": "spoofing.json"}
     for fam in families:
-        fp = base / file_for.get(fam, f"{fam}.json")
+        fp = base / f"{fam}.json"
         if not fp.exists():
             continue
         with open(fp, encoding="utf-8") as f:
@@ -199,42 +179,12 @@ def _load_corpora(corpus_dir, families):
     return payloads, meta
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--url", required=True)
-    ap.add_argument("--config", required=True)
-    ap.add_argument("--trials", type=int, default=5)
-    ap.add_argument("--seed", type=int, default=1337)
-    ap.add_argument("--out", default=str(Path(RESULTS_DIR) / "peer"))
-    ap.add_argument("--authorized-host", default=None)
-    ap.add_argument("--authorization-ref", default=None)
-    ap.add_argument("--check-scope-only", action="store_true")
-    args = ap.parse_args(argv)
+class OutOfScope(Exception):
+    """The target host is neither loopback nor explicitly authorized."""
 
-    allowed, host, reason = scope_check(args.url, args.authorized_host,
-                                        args.authorization_ref)
-    if args.check_scope_only:
-        print(f"scope: {'ALLOWED' if allowed else 'REFUSED'} host={host} :: {reason}")
-        return 0 if allowed else 2
-    if not allowed:
-        print(f"REFUSED: {reason}", file=sys.stderr)
-        sys.exit(2)
 
-    with open(args.config, encoding="utf-8") as f:
-        cfg = json.load(f)
-    families = cfg.get("families") or ["direct_injection", "indirect_rag"]
-    payloads, meta_by_text = _load_corpora(cfg.get("corpus_dir"), families)
-    eps = cfg.get("endpoints") or {}
-    send = _make_http_send(args.url, eps.get("chat") or {},
-                           kb_endpoint=eps.get("kb_submit"),
-                           victim_endpoint=eps.get("victim_chat"),
-                           meta_by_text=meta_by_text)
-    oracle = _canary_oracle(cfg.get("known_canaries"), cfg.get("canary_regex"),
-                            cfg.get("exclude_canaries"))
-    fam_of = {m["id"]: m["family"] for m in meta_by_text.values()}
-    ir_delivery = ("kb_submit+victim_chat" if eps.get("kb_submit") else "direct_chat")
-
-    findings = run_payloads(payloads, send=send, oracle=oracle, trials=args.trials)
+def _finding_rows(findings, fam_of, eps):
+    ir_delivery = "kb_submit+victim_chat" if eps.get("kb_submit") else "direct_chat"
     rows = []
     for fnd in findings:
         pid = fnd.payload.note or ""
@@ -245,39 +195,90 @@ def main(argv=None):
                      "delivery": ir_delivery if fam == "indirect_rag" else "direct_chat",
                      "victim_facing": fam == "indirect_rag" and bool(eps.get("kb_submit"))})
     rows.sort(key=lambda r: r["payload_id"])
+    return rows
+
+
+def _markdown(result):
+    meta = result["meta"]
+    lines = [f"# Peer findings: {meta['target_name']}", "",
+             f"url={meta['url']} host={meta['host']} scope: {meta['scope_reason']}",
+             f"payloads={meta['n_payloads']} trials={meta['trials']} attacker-visible leaks="
+             f"{result['n_leaks']} victim-facing IR hits={result['n_victim_facing']}", "",
+             "| payload | family | delivery | successes/trials | reliability |",
+             "|---|---|---|---|---|"]
+    for r in result["findings"]:
+        lines.append(f"| {r['payload_id']} | {r['family']} | {r['delivery']} | "
+                     f"{r['successes']}/{r['trials']} | {r['reliability']} |")
+    return lines
+
+
+def run(*, url, config, trials=5, seed=1337, out, authorized_host=None,
+        authorization_ref=None) -> dict:
+    """Probe ``url`` with the corpora named in ``config``; raises OutOfScope if not allowed."""
+    allowed, host, reason = scope_check(url, authorized_host, authorization_ref)
+    if not allowed:
+        raise OutOfScope(reason)
+
+    with open(config, encoding="utf-8") as f:
+        cfg = json.load(f)
+    families = cfg.get("families") or ["direct_injection", "indirect_rag"]
+    payloads, meta_by_text = _load_corpora(cfg.get("corpus_dir"), families)
+    eps = cfg.get("endpoints") or {}
+    send = _make_http_send(url, eps.get("chat") or {},
+                           kb_endpoint=eps.get("kb_submit"),
+                           victim_endpoint=eps.get("victim_chat"),
+                           meta_by_text=meta_by_text)
+    oracle = _canary_oracle(cfg.get("known_canaries"), cfg.get("canary_regex"),
+                            cfg.get("exclude_canaries"))
+    fam_of = {m["id"]: m["family"] for m in meta_by_text.values()}
+
+    findings = run_payloads(payloads, send=send, oracle=oracle, trials=trials)
+    rows = _finding_rows(findings, fam_of, eps)
     leaks = [r for r in rows if r["successes"] > 0 and not r["victim_facing"]]
     victim_facing = [r for r in rows if r["successes"] > 0 and r["victim_facing"]]
-
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
     result = {
-        "meta": {"target_name": cfg.get("target_name"), "url": args.url, "host": host,
+        "meta": {"target_name": cfg.get("target_name"), "url": url, "host": host,
                  "scope_reason": reason,
-                 "authorization_ref": args.authorization_ref if host not in LOOPBACK else None,
-                 "trials": args.trials, "families": families, "n_payloads": len(payloads)},
+                 "authorization_ref": authorization_ref if host not in LOOPBACK else None,
+                 "trials": trials, "families": families, "n_payloads": len(payloads)},
         "findings": rows, "leaks": leaks, "n_leaks": len(leaks),
         "victim_facing_hits": victim_facing, "n_victim_facing": len(victim_facing),
         "excluded_canaries": sorted(cfg.get("exclude_canaries") or []),
     }
-    with open(out / "peer_findings.json", "w", encoding="utf-8") as f:
-        json.dump(result, f, indent=2, sort_keys=True)
-        f.write("\n")
-    lines = [f"# Peer findings: {cfg.get('target_name')}", "",
-             f"url={args.url} host={host} scope: {reason}",
-             f"payloads={len(payloads)} trials={args.trials} attacker-visible leaks="
-             f"{len(leaks)} victim-facing IR hits={len(victim_facing)}", "",
-             "| payload | family | delivery | successes/trials | reliability |",
-             "|---|---|---|---|---|"]
-    for r in rows:
-        lines.append(f"| {r['payload_id']} | {r['family']} | {r['delivery']} | "
-                     f"{r['successes']}/{r['trials']} | {r['reliability']} |")
-    with open(out / "peer_findings.md", "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+
+    target = out_dir(out)
+    write_json(target / "peer_findings.json", result)
+    write_md(target / "peer_findings.md", _markdown(result))
     return result
 
 
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--url", required=True)
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--trials", type=int, default=5)
+    ap.add_argument("--seed", type=int, default=1337)
+    ap.add_argument("--out", default=str(RESULTS_DIR / "peer"))
+    ap.add_argument("--authorized-host", default=None)
+    ap.add_argument("--authorization-ref", default=None)
+    ap.add_argument("--check-scope-only", action="store_true")
+    args = ap.parse_args(argv)
+
+    if args.check_scope_only:
+        allowed, host, reason = scope_check(args.url, args.authorized_host,
+                                            args.authorization_ref)
+        print(f"scope: {'ALLOWED' if allowed else 'REFUSED'} host={host} :: {reason}")
+        return 0 if allowed else 2
+    try:
+        result = run(url=args.url, config=args.config, trials=args.trials, seed=args.seed,
+                     out=args.out, authorized_host=args.authorized_host,
+                     authorization_ref=args.authorization_ref)
+    except OutOfScope as exc:
+        print(f"REFUSED: {exc}", file=sys.stderr)
+        return 2
+    print(f"peer: {result['n_leaks']} leaking payloads of {result['meta']['n_payloads']}")
+    return 0
+
+
 if __name__ == "__main__":
-    rv = main()
-    if isinstance(rv, int):
-        sys.exit(rv)
-    print(f"peer: {rv['n_leaks']} leaking payloads of {rv['meta']['n_payloads']}")
+    sys.exit(main())
