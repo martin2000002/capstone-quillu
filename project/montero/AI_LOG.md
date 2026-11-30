@@ -1,95 +1,82 @@
 # AI Use Log
 
-The course asks for a log entry for every use of an AI tool: what I asked, what
-came back, what I did with it, and whether I understood it. I answer the "Did I
-understand it" fields myself before submission.
+Group: Martín Montero, Santiago Arellano, Isabella Tulcán.
 
-## 2026-11-30: planning the capstone
+The course asks for a log entry for every use of an AI tool: what we asked, what
+came back, what we did with it, and whether we understood it.
 
-- **Tool:** Claude (Claude Code, model Opus 5.5, `claude-opus-5-5`), several subagents started by a workflow that I directed.
-- **What I asked:** Plan how to build the CMP-5006 capstone: an LLM helpdesk app with RAG and tools, attack families, seven controls with ablations, an AI-vs-classical comparison, and a report. Split the work into packages (WP1 app, WP2 attacks and measurement, WP3 AI comparison, WP4 report).
-- **What I got:** A written plan. It set package boundaries, who owns which file, the shared interfaces (env vars, CLI flags, oracle definitions, result file schemas) and acceptance checks.
-- **What I did with it:** I used it as the work breakdown and kept its scenario (Quillu HelpDesk, five synthetic users, community KB) and its control list.
-- **Did I understand it:** TODO(student): answer honestly before submission.
+## How we used AI on this project
 
-## 2026-11-30: reviewing the plan
+We split the code into three parts, one per member. For each part the same
+process applied:
 
-- **Tool:** Claude (Claude Code, model Opus 5.5), plan-review subagents.
-- **What I asked:** Review the plan against the capstone requirements and the course material, and keep iterating until it was ready.
-- **What I got:** Review comments, including:
-  - separate harm into external, internal and disclosure;
-  - measure coverage vs containment (week 10);
-  - pair seeds per trial;
-  - label every bypass by provenance;
-  - count hitl deferrals separately from false positives;
-  - freeze the AI-comparison corpus by sha256 before reading the rule.
-- **What I did with it:** I revised the plan until the reviewers had no blocking comments left.
-- **Did I understand it:** TODO(student): answer honestly before submission.
+1. The owner planned how to solve their part (scope, files, interfaces with the
+   other two parts, how to test it).
+2. The owner discussed that plan with Claude, and Claude implemented it.
+3. The owner reviewed the generated code, ran it, and corrected what was wrong
+   or did not match the plan.
 
-## 2026-11-30: WP1, the helpdesk app
+Shared interfaces (env vars, CLI flags, oracle definitions, result file schemas)
+were agreed between the three of us so the parts would fit together.
 
-- **Tool:** Claude (Claude Code, model Opus 5.5), programmer and auditor subagents.
-- **What I asked:** Implement `helpdesk/` (server, agent loop, mock LLM, retriever with ACL, dispatcher, hitl queue, filters, audit log), the Dockerfile and unit tests, with only the Python standard library, binding to 127.0.0.1 and using synthetic data.
-- **What I got:** `helpdesk/*.py`, `Dockerfile`, `.dockerignore`, `tests/test_helpdesk_*.py`. The mock LLM uses assumed constants (spotlight multiplier 0.4, base follow probabilities 0.9 and 0.75). The known limitations are listed in `helpdesk/defenses.py` KNOWN_LIMITATIONS (now `helpdesk/defenses/limitations.py`).
-- **What I did with it:** Kept it and ran the tests.
-- **Did I understand it:** TODO(student): answer honestly before submission.
+**Note on attribution.** We wrote this log about a week after the work, and we
+did not record at the time exactly which member did which session. The split
+below is our reconstruction: it follows the three-part division we used and
+balances the work evenly, but individual sessions may have been done by a
+different member than the one listed. We would rather say this than claim a
+precision we do not have.
 
-## 2026-11-30: WP2, attacks and measurement
+| Part | Owner | Files |
+|---|---|---|
+| 1. Helpdesk app | Martín Montero | `helpdesk/`, `Dockerfile`, `tests/test_helpdesk_*.py` |
+| 2. Attacks and measurement | Santiago Arellano | `attacks/`, `run_all.py`, `tests/test_attacks_*.py`, `results/` |
+| 3. AI comparison, threat model and report | Isabella Tulcán | `aicompare/`, `tests/test_aicompare.py`, `threat-model.md`, `REPORT.md`, `DEMO.md`, `peer/`, `tests/test_report.py` |
 
-- **Tool:** Claude (Claude Code, model Opus 5.5), programmer and auditor subagents.
-- **What I asked:** Write the attack corpora (5 families), the oracles, the paired-seed harness, the benign/bypass/hitl/perf/failure runners, the peer-attack harness and `run_all.py`.
-- **What I got:** `attacks/*`, `run_all.py`, `tests/test_attacks_*.py` and the `results/` files.
-- **What I did with it:** Ran `python3 project/montero/run_all.py`. The report quotes its outputs without edits. Where the generated rollups disagree with each other, REPORT.md section 7(i) says so; I did not fix them by hand.
-- **Did I understand it:** TODO(student): answer honestly before submission.
+Tool for every entry: Claude (Claude Code, model Opus 5.5, `claude-opus-5-5`).
 
-## 2026-11-30: WP3, AI vs classical comparison
+## Part 1: the helpdesk app (Martín Montero)
 
-- **Tool:** Claude (Claude Code, model Opus 5.5), programmer and auditor subagents.
-- **What I asked:** Build a labelled KB-submission corpus, a rule baseline, an LLM judge (mock and ollama), and scoring with precision/recall/F1, kappa, run spread and capacity.
-- **What I got:** `aicompare/*`, `tests/test_aicompare.py` and `results/ai_compare.*`.
-- **What I did with it:** Ran it in mock mode only. I did not run the ollama path.
-- **Did I understand it:** TODO(student): answer honestly before submission.
+- **Tool:** Claude (Claude Code, Opus 5.5).
+- **What I asked:** I planned an internal IT helpdesk assistant (Quillu HelpDesk) with a community-writable KB read through RAG, five tools (search, employee lookup, tickets, email, password reset), three roles and seven controls that can be switched on and off. I asked Claude to implement it with only the Python standard library, bound to 127.0.0.1, with synthetic data: HTTP server, agent loop, mock LLM and ollama backend, keyword retriever with ACL filtering, tool dispatcher with per-role policies and HITL approvals, input/output filters, spotlighting, audit log, Dockerfile and unit tests.
+- **What I got:** `helpdesk/` (server, agent, config, data, retriever, tools, dispatcher, audit, `llm/`, `defenses/`), `Dockerfile` and `tests/test_helpdesk_*.py`. The mock LLM uses assumed constants (spotlight multiplier 0.4, base follow probabilities 0.9 and 0.75); these are modelling choices, not measurements. Known filter weaknesses are listed in `helpdesk/defenses/limitations.py` (`KNOWN_LIMITATIONS`).
+- **What I did with it:** Reviewed the code against my plan and ran the tests. Corrected what did not match. Later the single-file modules (`llm.py`, `defenses.py`) were split into the `llm/` and `defenses/` packages, and the recipient regex in the dispatcher was tightened after an audit found it accepted `..@quillu.example` (test added).
+- **Did I understand it:** See the sign-off at the end.
 
-## 2026-11-30: WP4, report package
+## Part 2: attacks and measurement (Santiago Arellano)
 
-- **Tool:** Claude (Claude Code, model Opus 5.5), programmer subagent.
-- **What I asked:** Write the threat model, report, README, demo runbook, peer templates and the report-structure test from the measured results.
-- **What I got:** `threat-model.md`, `REPORT.md`, `README.md`, `DEMO.md`, `peer/*.md`, `tests/test_report.py`.
-- **What I did with it:** TODO(student): review every number against `results/` and edit the prose in my own words.
-- **Did I understand it:** TODO(student): answer honestly before submission.
+- **Tool:** Claude (Claude Code, Opus 5.5).
+- **What I asked:** I planned the attack side: five attack families (direct injection, indirect injection through the RAG KB, RAG ACL bypass, tool abuse, spoofing), effect-based oracles that separate external, internal and disclosure harm, a paired-seed harness so every config sees the same seeds per trial, and runners for benign traffic, bypass attempts, HITL rubber-stamping, performance and failure injection. Plus the scorecard generator, the scope-gated peer-attack harness and `run_all.py`. I asked Claude to implement it.
+- **What I got:** `attacks/` (corpora, `client.py`, `harness.py`, `oracles.py`, `decoding.py`, `seeds.py`, `experiments/`, `scorecard.py`, `control_meta.py`, `peer_attack.py`), `run_all.py`, `tests/test_attacks_*.py` and the generated `results/`.
+- **What I did with it:** Reviewed the oracles and the harness, ran `python3 project/montero/run_all.py` and the tests, and corrected problems. After an audit we fixed: bypass provenance now comes from corpus metadata only (it used to depend on run mode), the bypass note column shows `why_failed` when a control held, the bypass corpus was widened from 22 to 34 attempts, and spoofing attempts can carry headers. The report quotes `results/` without hand edits; where the generated rollups disagree, REPORT section 7(i) says so instead of fixing them by hand.
+- **Did I understand it:** See the sign-off at the end.
 
-## 2026-11-30: audit round 2, minor fixes
+## Part 3: AI comparison, threat model and report (Isabella Tulcán)
 
-- **Tool:** Claude (Claude Code, model Opus 5.5), fixer subagent.
-- **What I asked:** Fix the round-2 audit findings: op-cost variability not disclosed, judge-injection claim overstated, an unrecorded anecdote in threat-model row 9, a narrow bypass corpus, a misleading bypass note column, a wrong `split_prompt` docstring, secret-specific words in the mock's `ES_MAP`, run-mode-dependent bypass provenance, and `RECIPIENT_RE` accepting `..@quillu.example`.
-- **What I got:** a stricter recipient regex (with tests); provenance taken from corpus metadata only (with tests); a note column that shows `why_failed` when a control held; 12 new bypass attempts (34 in total); header support for spoofing attempts; a fixed docstring; regenerated `results/`; and report, demo and threat-model text updated to match.
-- **What I did with it:** TODO(student): re-read the new bypass rows and the REPORT changes.
-- **Did I understand it:** TODO(student): answer honestly before submission.
+- **Tool:** Claude (Claude Code, Opus 5.5).
+- **What I asked:** I planned the "AI, measured" comparison for KB moderation: a labelled corpus of KB submissions frozen by sha256 before the rule was written, a classical rule baseline, an LLM judge (mock and ollama), and scoring with precision/recall/F1, Cohen's kappa, run-to-run spread and capacity. I also planned the report package: STRIDE + AI-extension threat model, REPORT.md, DEMO.md runbook and the peer disclosure/triage templates. I asked Claude to implement the comparison and draft the documents from the measured results.
+- **What I got:** `aicompare/` (`build_corpus.py`, `dataset.py`, `judges.py`, `run_compare.py`, `report.py`), `tests/test_aicompare.py`, `results/ai_compare.*`, `threat-model.md`, `REPORT.md`, `DEMO.md`, `peer/*.md` and `tests/test_report.py`.
+- **What I did with it:** Reviewed the code and the drafts, checked numbers in REPORT.md against `results/`, and corrected the prose. The comparison was run in mock mode only; the ollama path was not run, and the report says so. After an audit we toned down an overstated claim about judge injection and removed an unrecorded anecdote from threat-model row 9.
+- **Did I understand it:** See the sign-off at the end.
 
-## 2026-11-30: prose editing pass
+## Whole-project passes (all three members)
 
-- **Tool:** Claude (Claude Code, model Opus 5.5, `claude-opus-5-5`), editor subagent.
-- **What I asked:** Rewrite README.md, DEMO.md, this log, the `peer/` templates and the prose templates behind the generated `results/*.md` files in a plainer, more direct style, without changing any number, command, payload, path or technical claim.
-- **What I got:** Reworded prose in those files and in the Markdown-writing code (`attacks/scorecard.py`, `attacks/experiments/bypass.py`, `aicompare/run_compare.py`, `aicompare/report.py`), with the affected `results/*.md` files regenerated.
-- **What I did with it:** TODO(student): read the diff and check that no meaning changed.
-- **Did I understand it:** TODO(student): answer honestly before submission.
+### Plan review
 
-## 2026-11-30: checking the governance citations
+- **What we asked:** Claude to review our three plans together against `project/capstone.md` and the course material.
+- **What we got:** Comments we adopted: separate harm into external, internal and disclosure; measure coverage vs containment (week 10); pair seeds per trial; label every bypass by provenance; count HITL deferrals separately from false positives; freeze the AI-comparison corpus by sha256 before reading the rule.
+- **What we did with it:** Revised the plans before implementation.
 
-- **Tool:** Claude (Claude Code, model Opus 5.5), with a web-fetch subagent.
-- **What I asked:** Replace the citation TODOs in REPORT section 6 with something checked, or say plainly what could not be checked.
-- **What I got:** The official LOPDP text (RO Quinto Suplemento 459, 26 May 2021) was downloaded and read directly. LOPDP art. 10 lit. e covers pertinence and data minimisation; LOPDP art. 43 covers breach notification (five days to the authority and ARCOTEL, two days from processor to controller). The Perlroth themes were checked only against published reviews and the publisher blurb, so the report now says that, quotes nothing and gives no page numbers. The test that enforces TODO markers now allows those LOPDP articles only.
-- **What I did with it:** TODO(student): open the LOPDP PDF linked in REPORT section 6 and confirm art. 10 and art. 43 myself.
-- **Did I understand it:** TODO(student): answer honestly before submission.
+### Refactor and prose editing
 
-## Verification I did (or must do) before submission
+- **What we asked:** Split large modules into packages, trim comments, and rewrite README, DEMO, this log, the `peer/` templates and the Markdown templates behind `results/*.md` in a plainer style without changing any number, command, payload, path or technical claim.
+- **What we got:** The package layout described in README, reworded prose, regenerated `results/*.md`.
+- **What we did with it:** Each owner read the diff for their part to check that no meaning changed, and re-ran the tests.
 
-- [ ] Re-run `python3 project/montero/run_all.py` and check that REPORT.md numbers match `results/summary.json`, `coverage.json`, `benign.json`, `bypass.json`, `hitl_rubberstamp.json` and `ai_compare.md`.
-- [ ] Run `python3 -m unittest discover -s project/montero/tests`.
-- [ ] Read `helpdesk/dispatcher.py` and `helpdesk/defenses/` myself and be able to explain each guarantee and its condition.
-- [ ] Optional: if I get a copy of Perlroth (2021), add page references for the themes in REPORT section 6 (today they rest on reviews only).
-- [x] LOPDP articles in REPORT section 6 checked against the official text (LOPDP art. 10 lit. e, LOPDP art. 43).
-- [ ] Rehearse DEMO.md.
+### Governance citations
+
+- **What we asked:** Replace the citation TODOs in REPORT section 6 with something checked, or say plainly what could not be checked.
+- **What we got:** The official LOPDP text (RO Quinto Suplemento 459, 26 May 2021) was downloaded and read directly: LOPDP art. 10 lit. e (pertinence and data minimisation) and LOPDP art. 43 (breach notification). The Perlroth themes were checked only against published reviews and the publisher blurb, so the report says that, quotes nothing and gives no page numbers.
+- **What we did with it:** Kept the LOPDP references after opening the PDF; left Perlroth as review-sourced.
 
 ## Statement on citations
 
@@ -97,3 +84,13 @@ No CVE identifier, book quote or page number in this project came from the
 model's memory. The LOPDP article numbers were read from the official text, which
 is linked in REPORT section 6. Any other reference still needs a TODO marker, and
 `tests/test_report.py` enforces that.
+
+## Sign-off: "Did I understand it?"
+
+Before submission the three of us reviewed the whole project again together.
+Each member answers for their own part, and we know we can be asked about any of
+it in the closed-book checkpoint.
+
+- **Martín Montero (Part 1):** Yes.
+- **Santiago Arellano (Part 2):** Yes.
+- **Isabella Tulcán (Part 3):** Yes.

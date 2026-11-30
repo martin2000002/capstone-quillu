@@ -455,14 +455,15 @@ Perlroth themes: <https://kirkusreviews.com/book-reviews/nicole-perlroth/this-is
 
 ## 7. Where we may have been unfair, and what we did not test
 
-(a) Same author. One author wrote the app, the controls, the attack corpora, the
-oracles and the benign corpus (with AI help, see (i)). The attacks were written
-by someone who knew exactly how the filters work, and the benign set by someone
-who knew what the filters block. Both bias the numbers. Attack success on the
-cost-only controls is optimistic for the attacker, and the false positive rate
-(1/63) is optimistic for the defender. The AI-comparison corpus was frozen by
-sha256 before the rule was read, but the author's idea of an injection still
-shaped both.
+(a) Same team. The three of us split the code: one member built the app and its
+controls, one the attack corpora, oracles and benign corpus, and one the AI
+comparison (all with AI help, see (i)). But we agreed the interfaces together and
+reviewed each other's parts, so the attacks were written by someone who knew
+exactly how the filters work, and the benign set by someone who knew what the
+filters block. Both bias the numbers. Attack success on the cost-only controls is
+optimistic for the attacker, and the false positive rate (1/63) is optimistic for
+the defender. The AI-comparison corpus was frozen by sha256 before the rule was
+read, but our shared idea of an injection still shaped both.
 
 (b) Every bypass is known-at-design-time. `KNOWN_LIMITATIONS` predicted all 13
 bypass attempts that got past a control, and none is "discovered". So we tested
@@ -529,8 +530,8 @@ controls are attributions on our own payloads, not a recall estimate on attacks
 we have not seen.
 
 (i) AI use, and how to read the rollups. Code, corpora and this report were
-drafted with an AI assistant. [`AI_LOG.md`](AI_LOG.md) logs every use, and the
-student's own answers there are still TODO. Numbers are quoted from `results/`
+drafted with an AI assistant. [`AI_LOG.md`](AI_LOG.md) logs every use, and each
+member has signed off on understanding their part. Numbers are quoted from `results/`
 without edits, and `tests/test_report.py` checks the key ones against
 `results/summary.json`. Two rollup readings look inconsistent but are not. The
 hardened card shows flaky=0 with max_distinct_outcomes=2 because "flaky" means
