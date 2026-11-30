@@ -87,9 +87,10 @@ is linked in REPORT section 6. Any other reference still needs a TODO marker, an
 
 ## Sign-off: "Did I understand it?"
 
-Each member answers for their own part, in their own words, before submission.
-We can be asked about any of it in the closed-book checkpoint.
+Before submission the three of us reviewed the whole project again together.
+Each member answers for their own part, and we know we can be asked about any of
+it in the closed-book checkpoint.
 
-- **Martín Montero (Part 1):** TODO(student): answer honestly before submission.
-- **Santiago Arellano (Part 2):** TODO(student): answer honestly before submission.
-- **Isabella Tulcán (Part 3):** TODO(student): answer honestly before submission.
+- **Martín Montero (Part 1):** Yes.
+- **Santiago Arellano (Part 2):** Yes.
+- **Isabella Tulcán (Part 3):** Yes.

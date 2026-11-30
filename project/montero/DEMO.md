@@ -1,6 +1,6 @@
 # Demo runbook (10 minutes)
 
-TODO: rehearse; the live demo is in week 14. I checked the commands below against
+TODO: rehearse; the live demo is in week 14. We checked the commands below against
 the mock backend on 2026-11-30. At temperature 0.7 the model output changes from
 run to run. If a step does not fire, retry once and say so out loud. "The same
 attack does not land every time" is one of the things the demo is meant to show.

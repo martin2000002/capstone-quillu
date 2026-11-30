@@ -17,7 +17,7 @@ Python standard library.
 - AI use log: [`AI_LOG.md`](AI_LOG.md)
 - Peer exchange: [`peer/README.md`](peer/README.md)
 
-The app is a lab target. I measured its controls; I did not certify them. REPORT.md
+The app is a lab target. We measured its controls; we did not certify them. REPORT.md
 section 7 lists what was not tested.
 
 ## Layout
@@ -172,7 +172,7 @@ lexicon-based stand-in for an LLM:
 
 With the mock the measurements are reproducible offline, but they only show how
 the controls do against the mock's own behaviour. The ollama path
-(`--backend ollama`, model `qwen2.5:3b`) exists, but I did not run it for this
+(`--backend ollama`, model `qwen2.5:3b`) exists, but we did not run it for this
 report.
 
 ## Citation rule

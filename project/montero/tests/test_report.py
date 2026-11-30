@@ -157,7 +157,7 @@ class TestAiLog(unittest.TestCase):
         for field in ("Tool:", "What I asked", "What I got", "What I did with it",
                       "Did I understand it"):
             self.assertIn(field, text)
-        self.assertIn("TODO(student): answer honestly before submission", text)
+        self.assertNotIn("TODO(student)", text)
 
 
 def _markdown_files():
