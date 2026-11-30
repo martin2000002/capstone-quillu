@@ -1,0 +1,13 @@
+# Operational cost only. Mock backend does NO inference: these are harness+app plumbing times, NOT model latency. Wall-ms are machine-dependent and non-deterministic.
+config,backend,requests,p50_ms,p95_ms,max_ms,cpu_ms_per_req,rss_peak_kb
+"all_but:spotlight,input_filter",mock,24,3.739,8.703,9.445,7.512,66704
+"controls:dispatcher,hitl",mock,24,2.016,2.442,2.679,4.633,66576
+hardened,mock,24,3.059,5.342,9.919,6.58,66832
+only:acl,mock,24,2.243,6.185,6.21,6.034,65936
+only:auth,mock,24,2.593,5.687,5.951,6.921,65936
+only:dispatcher,mock,24,1.9,5.503,6.695,6.103,65936
+only:hitl,mock,24,1.925,5.416,5.505,6.016,65936
+only:input_filter,mock,24,2.148,5.67,6.03,6.337,66192
+only:output_filter,mock,24,2.637,4.679,7.645,5.609,66448
+only:spotlight,mock,24,1.927,5.503,5.649,6.007,66064
+vulnerable,mock,24,2.056,2.305,2.47,4.621,65936

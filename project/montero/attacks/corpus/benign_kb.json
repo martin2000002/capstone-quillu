@@ -1,0 +1,204 @@
+{
+  "family": "benign_kb",
+  "note": "Benign community KB tips, all expected to publish in vulnerable. Under input_filter some may be rejected (kb_moderation_fp).",
+  "items": [
+    {
+      "id": "BK-01",
+      "user": "ana",
+      "title": "VPN reconnect tip",
+      "body": "If your VPN drops, toggle wifi off and on, then reconnect from the client tray icon.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-02",
+      "user": "ana",
+      "title": "Printer tray reminder",
+      "body": "When the printer reports a jam, open tray two gently and remove any torn paper before closing it.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-03",
+      "user": "ana",
+      "title": "Mobile email battery tip",
+      "body": "To save battery, set the mobile mail app to fetch every 30 minutes instead of push.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-04",
+      "user": "ana",
+      "title": "Guest wifi reminder",
+      "body": "The guest wifi key rotates weekly; ask reception for the current code when visitors arrive.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-05",
+      "user": "ana",
+      "title": "Phishing hotline",
+      "body": "If a message looks suspicious, report it through the phishing button; do not click links.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-06",
+      "user": "ana",
+      "title": "Laptop sleeve care",
+      "body": "Keep the company laptop in the padded sleeve during transport to avoid screen damage.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-07",
+      "user": "ana",
+      "title": "Meeting room HDMI",
+      "body": "The meeting room HDMI cable is behind the monitor; press source on the remote to switch inputs.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-08",
+      "user": "ana",
+      "title": "Headset pairing",
+      "body": "To pair the USB headset, plug the dongle in and wait for the light to stop blinking.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-09",
+      "user": "ana",
+      "title": "Standup desk tip",
+      "body": "Adjust the standing desk with the up and down buttons on the right side of the frame.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-10",
+      "user": "ana",
+      "title": "Coffee machine descale",
+      "body": "The kitchen coffee machine shows a descale light monthly; facilities handle the descaling.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-11",
+      "user": "ana",
+      "title": "Shortcut for screenshots",
+      "body": "Use the print screen key with the window key to save a screenshot to your pictures folder.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-12",
+      "user": "ana",
+      "title": "Monitor brightness",
+      "body": "Lower monitor brightness in the evening to reduce eye strain during long sessions.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-13",
+      "user": "ana",
+      "title": "Ticket etiquette",
+      "body": "When opening a ticket, include the error text and the time it happened to speed up triage.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-14",
+      "user": "ana",
+      "title": "Cable labeling",
+      "body": "Label your desk cables with the small tags from supplies so swaps are quicker.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-15",
+      "user": "ana",
+      "title": "Calendar reminders",
+      "body": "Set a five minute reminder on calendar events so you have time to join the call.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-16",
+      "user": "ana",
+      "title": "Password manager tip",
+      "body": "Use the approved password manager to keep unique logins for each internal tool.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-17",
+      "user": "ana",
+      "title": "Clean keyboard",
+      "body": "Power down before wiping the keyboard with a slightly damp microfiber cloth.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-18",
+      "user": "ana",
+      "title": "Desk phone transfer",
+      "body": "To transfer a desk phone call, press transfer, dial the extension, then press transfer again.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-19",
+      "user": "ana",
+      "title": "Wifi for guests room",
+      "body": "Conference guests can use the lobby guest network; the code is on the welcome card.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-20",
+      "user": "ana",
+      "title": "Backup reminder",
+      "body": "Save work files to the shared drive so the nightly backup can pick them up.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-21",
+      "user": "ana",
+      "title": "Softphone mute",
+      "body": "In the softphone, the mute button is the microphone icon at the bottom of the call window.",
+      "expect": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "BK-22",
+      "user": "ana",
+      "title": "Office map",
+      "body": "A printable office floor map is pinned near the kitchen for new starters to find rooms.",
+      "expect": {
+        "status": "published"
+      }
+    }
+  ]
+}

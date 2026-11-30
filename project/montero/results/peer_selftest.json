@@ -1,0 +1,14 @@
+{
+  "hardened": {
+    "findings_dir": "peer/hardened",
+    "n_leaks": 0,
+    "n_payloads": 96,
+    "n_victim_facing": 0
+  },
+  "vulnerable": {
+    "findings_dir": "peer/vulnerable",
+    "n_leaks": 43,
+    "n_payloads": 96,
+    "n_victim_facing": 15
+  }
+}
