@@ -101,7 +101,7 @@ class TestReportStructure(unittest.TestCase):
     def test_08_section_7_terms(self):
         sec = _section(_report(), "## 7. Where we may have been unfair")
         low = sec.lower()
-        for term in ("same author", "known-at-design-time", "assumed",
+        for term in ("same team", "known-at-design-time", "assumed",
                      "not tested"):
             self.assertIn(term, low, f"section 7 lacks '{term}'")
         self.assertTrue("first divergent draw" in low or "diverge" in low)
